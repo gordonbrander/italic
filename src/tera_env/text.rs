@@ -6,9 +6,10 @@
 //!   built-in `truncate`, which is not word-aware.
 //! - `reading_time` — `page.content | reading_time`. Estimated reading time
 //!   as `"N min read"`, from a simple character count of the tag-stripped text.
-//! - `pick` — `page.title | pick(options=[...])`. Deterministically picks one
-//!   of `options` for the input string (e.g. a color per title), seeded the
-//!   same way as tera-contrib's `get_random(seed=…)`.
+//! - `choice` — `items | choice(seed=page.title)`. One element of a list;
+//!   with a `seed`, the same element for the same seed (e.g. a color per
+//!   title), without one, random. The sibling of tera-contrib's
+//!   `shuffle(seed=…)`, seeded the same way.
 
 use crate::html;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
@@ -37,23 +38,26 @@ pub fn register(env: &mut Tera) {
     );
 
     env.register_filter(
-        "pick",
-        |input: &str, kwargs: Kwargs, _: &State| -> TeraResult<Value> {
-            let options = kwargs.must_get::<Vec<Value>>("options")?;
-            if options.is_empty() {
-                return Err(tera::Error::message("pick: `options` must not be empty"));
+        "choice",
+        |items: Vec<Value>, kwargs: Kwargs, _: &State| -> TeraResult<Value> {
+            if items.is_empty() {
+                return Err(tera::Error::message("choice: the list must not be empty"));
             }
-            Ok(options[pick_index(input, options.len())].clone())
+            let i = match kwargs.get::<String>("seed")? {
+                Some(seed) => seeded_index(&seed, items.len()),
+                None => rand::rng().random_range(0..items.len()),
+            };
+            Ok(items[i].clone())
         },
     );
 }
 
-/// Index in `0..len` chosen by `input`: `DefaultHasher` seeds a `StdRng`, as
-/// tera-contrib's seeded `get_random` does. Same input, same index, on every
-/// build of the same binary (not guaranteed across Rust/`rand` upgrades).
-fn pick_index(input: &str, len: usize) -> usize {
+/// Index in `0..len` chosen by `seed`: `DefaultHasher` seeds a `StdRng`, as
+/// tera-contrib's seeded `shuffle`/`get_random` do. Same seed, same index, on
+/// every build of the same binary (not guaranteed across Rust/`rand` upgrades).
+fn seeded_index(seed: &str, len: usize) -> usize {
     let mut h = DefaultHasher::new();
-    input.hash(&mut h);
+    seed.hash(&mut h);
     StdRng::seed_from_u64(h.finish()).random_range(0..len)
 }
 
@@ -97,37 +101,40 @@ mod tests {
         assert_eq!(render(&"a".repeat(3500)), "4 min read");
     }
 
-    fn pick(input: &str, options: &str) -> TeraResult<String> {
+    fn choice(items: &str, seed: Option<&str>) -> TeraResult<String> {
         let mut tera = Tera::default();
         register(&mut tera);
         let mut ctx = tera::Context::new();
-        ctx.insert("text", &input);
-        tera.render_str(
-            &format!("{{{{ text | pick(options={options}) }}}}"),
-            &ctx,
-            false,
-        )
+        ctx.insert("seed", &seed);
+        let args = if seed.is_some() { "(seed=seed)" } else { "" };
+        tera.render_str(&format!("{{{{ {items} | choice{args} }}}}"), &ctx, false)
     }
 
     #[test]
-    fn pick_is_deterministic_and_picks_an_option() {
-        let opts = r#"["red", "green", "blue"]"#;
-        let first = pick("Pace layers", opts).unwrap();
-        assert_eq!(pick("Pace layers", opts).unwrap(), first);
+    fn seeded_choice_is_deterministic_and_from_the_list() {
+        let items = r#"["red", "green", "blue"]"#;
+        let first = choice(items, Some("Pace layers")).unwrap();
+        assert_eq!(choice(items, Some("Pace layers")).unwrap(), first);
         assert!(["red", "green", "blue"].contains(&first.as_str()));
     }
 
     #[test]
-    fn pick_varies_with_input() {
-        let opts = r#"["a", "b", "c", "d"]"#;
+    fn seeded_choice_varies_with_seed() {
+        let items = r#"["a", "b", "c", "d"]"#;
         let picks: std::collections::HashSet<String> = (0..20)
-            .map(|i| pick(&format!("title {i}"), opts).unwrap())
+            .map(|i| choice(items, Some(&format!("title {i}"))).unwrap())
             .collect();
         assert!(picks.len() > 1, "{picks:?}");
     }
 
     #[test]
-    fn pick_rejects_empty_options() {
-        assert!(pick("x", "[]").is_err());
+    fn unseeded_choice_is_from_the_list() {
+        let c = choice(r#"["a", "b"]"#, None).unwrap();
+        assert!(c == "a" || c == "b", "{c}");
+    }
+
+    #[test]
+    fn choice_rejects_empty_list() {
+        assert!(choice("[]", Some("x")).is_err());
     }
 }

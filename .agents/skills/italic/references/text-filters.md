@@ -25,24 +25,25 @@ per minute); returns a string like `4 min read`, minimum `1 min read`.
 {{ page.content | reading_time }}
 ```
 
-## `pick` — deterministic choice from a list
+## `choice` — one element of a list
 
-Picks one of `options` based on the input string, so the same input always
-gets the same option — e.g. a color per note title. Options can be any value
-(strings, numbers, maps).
+Picks one element of a list. With a `seed`, the same seed always picks the
+same element — e.g. a color per note title. Without one, it picks at random
+on each render. The sibling of `shuffle(seed=…)`.
 
 | Kwarg | Default | Meaning |
 |-------|---------|---------|
-| `options` | required | The list to choose from. Must not be empty. |
+| `seed` | none — random | String that fixes the choice. |
 
 ```jinja
-<div class="card" style="--accent: {{ page.title | pick(options=["tomato", "gold", "teal"]) }}">
+{% set colors = ["tomato", "gold", "teal"] %}
+<div class="card" style="--accent: {{ colors | choice(seed=page.title) }}">
 ```
 
-The input must be a string; format other values first
-(`page.date | date(format="%Y-%m-%d") | pick(options=…)`). The choice is the
-same on every build, but may change when italic upgrades Rust or its `rand`
-dependency — fine for decoration, not for anything that must never move.
+Format a non-string seed first (`seed=page.date | date(format="%Y-%m-%d")`).
+A seeded choice is the same on every build, but may change when italic
+upgrades Rust or its `rand` dependency — fine for decoration, not for anything
+that must never move. An empty list is an error.
 
 ## `markdown` — render Markdown to HTML
 
