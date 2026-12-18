@@ -119,8 +119,8 @@ pub struct Config {
     /// Config order; later entries win on overlap.
     #[serde(skip)]
     pub defaults: Vec<(String, Mapping)>,
-    /// Named queries from the `collections:` key, each a [`Query`]. The classify
-    /// phase evaluates them once into the `DocIndex` so templates can read them
+    /// Named queries from the `collections:` key, each a [`Query`]. The build
+    /// evaluates them once into the `DocIndex` so templates can read them
     /// cheaply via the `collection()` function. Insertion order is the
     /// `config.yaml` order; collection lookup is by name regardless.
     #[serde(skip)]
@@ -129,7 +129,7 @@ pub struct Config {
     /// declaration order. There are no built-in defaults — a site (or the
     /// scaffold) declares `tags` like any other taxonomy. The read phase uses
     /// each name as a frontmatter field to uplift a doc's term memberships into
-    /// `Doc.terms`, and the classify phase inverts those into
+    /// `Doc.terms`, and the build inverts those into
     /// `taxonomy → term → docs`.
     #[serde(skip)]
     pub taxonomies: Vec<String>,

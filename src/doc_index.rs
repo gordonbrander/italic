@@ -38,12 +38,12 @@ pub struct DocIndex {
     collections: HashMap<String, Vec<Id>>,
     taxonomies: HashMap<String, BTreeMap<String, Vec<Id>>>,
     /// Inverted link graph: `target id -> ids of docs that link to it`.
-    /// The inverse of every doc's `links`, built once by [`define_backlinks`]
+    /// The inverse of every doc's `links`, built once by [`index_backlinks`]
     /// after markup populates `doc.links`. Lets [`list_backlinks`] answer in O(1)
     /// instead of scanning every doc, and is the candidate source for `related`.
     backlinks: HashMap<Id, Vec<Id>>,
     /// Reverse of every doc's `canonical`: `canonical id -> ids of its
-    /// alternates`. Built by [`define_canonicals`](Self::define_canonicals).
+    /// alternates`. Built by [`index_canonicals`](Self::index_canonicals).
     canonicals: HashMap<Id, Vec<Id>>,
     /// Co-located media files: `content/`-relative paths of every non-content
     /// file (anything that isn't `.md`/`.html`/`.yaml`) found during [`read`].
@@ -119,6 +119,13 @@ impl DocIndex {
     }
 
     // --- collections -------------------------------------------------------
+
+    /// Define every configured collection, in `config.yaml` order.
+    pub fn define_collections(&mut self, collections: &[(String, Query)]) {
+        for (name, query) in collections {
+            self.define_collection(name, query);
+        }
+    }
 
     /// Evaluate `query` once over every doc and cache the matching `id`s,
     /// in query order, under `name`.
@@ -208,7 +215,7 @@ impl DocIndex {
     /// Iteration order is unspecified, so each target's linker list is unordered
     /// here; per-query ordering (with an `id` tiebreak) is applied by
     /// [`list_backlinks`]. Must run after markup populates `doc.links`.
-    pub fn define_backlinks(&mut self) {
+    pub fn index_backlinks(&mut self) {
         let mut backlinks: HashMap<Id, Vec<Id>> = HashMap::new();
         for doc in self.docs.values() {
             for target in &doc.links {
@@ -225,7 +232,7 @@ impl DocIndex {
 
     /// Build the reverse `canonical` map. Each list is sorted by id, so
     /// [`alternates`](Self::alternates) is deterministic.
-    pub fn define_canonicals(&mut self) {
+    pub fn index_canonicals(&mut self) {
         let mut canonicals: HashMap<Id, Vec<Id>> = HashMap::new();
         for doc in self.docs.values() {
             if let Some(canonical) = &doc.canonical {
@@ -252,7 +259,7 @@ impl DocIndex {
     }
 
     /// Docs that link to `target`, ordered and filtered per `opts`. Reads the
-    /// cached inverted index ([`define_backlinks`]) — an O(1) lookup rather than
+    /// cached inverted index ([`index_backlinks`]) — an O(1) lookup rather than
     /// a scan over every doc — then applies `omit`, `order_by`/`sort`, and
     /// `limit` at query time, the way [`get_collection`](Self::get_collection)
     /// consumers layer runtime filtering over a cached listing. An unknown
@@ -547,7 +554,7 @@ mod tests {
         let mut txt = json.clone();
         txt.id = Id::archive("a.txt");
         let mut idx = index(vec![note, txt, json]);
-        idx.define_canonicals();
+        idx.index_canonicals();
         let ids: Vec<String> = idx
             .alternates(&Id::content("a.md"))
             .iter()
@@ -617,11 +624,11 @@ mod tests {
         }
     }
 
-    /// Build an index and populate its inverted link graph — the read+classify
+    /// Build an index and populate its inverted link graph — the read+index
     /// pairing for backlink queries.
     fn linked_index(docs: Vec<Doc>) -> DocIndex {
         let mut idx = index(docs);
-        idx.define_backlinks();
+        idx.index_backlinks();
         idx
     }
 
@@ -768,7 +775,7 @@ mod tests {
     fn related_index(docs: Vec<Doc>) -> DocIndex {
         let mut idx = index(docs);
         idx.define_taxonomies(&["tags".to_string()]);
-        idx.define_backlinks();
+        idx.index_backlinks();
         idx
     }
 

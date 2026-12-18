@@ -105,10 +105,10 @@ mod tests {
         for d in docs {
             index.insert(d);
         }
-        crate::build::classify::collections(&config, &mut index);
+        index.define_collections(&config.collections);
         run(&config, &mut index).unwrap();
-        // Mirror the pipeline: taxonomies are classified after defaults.
-        crate::build::classify::taxonomies(&config, &mut index);
+        // Mirror the pipeline: taxonomies are indexed after defaults.
+        index.define_taxonomies(&config.taxonomies);
         index
     }
 
