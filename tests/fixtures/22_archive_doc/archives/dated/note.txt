@@ -1,0 +1,7 @@
+---
+kind: doc
+collection: posts
+permalink: /archive/:yyyy/:mm/:slug/
+limit: 1
+---
+{{ source.title }} @ {{ page.output_path }}

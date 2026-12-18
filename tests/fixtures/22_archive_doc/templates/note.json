@@ -1,0 +1,1 @@
+{"label": {{ page.data.label | json_encode() }}, "title": {{ source.title | json_encode() }}, "url": {{ source.id_path | permalink | json_encode() }}, "out": {{ page.output_path | json_encode() }}, "backlinks": [{% for b in source.id_path | backlinks %}{{ b.title | json_encode() }}{% endfor %}], "html": {{ source.content | json_encode() }}}

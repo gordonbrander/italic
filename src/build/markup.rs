@@ -32,6 +32,9 @@ pub fn render(env: &MarkupEnv, site_data: &SiteData, doc: &mut Doc) -> Result<()
     if let Some(term) = doc.data.get("term") {
         ctx.insert("term", term);
     }
+    if let Some(source) = doc.data.get("source") {
+        ctx.insert("source", source);
+    }
 
     // Tera over the body string runs unescaped (autoescape off for the
     // one-off template). Authors writing `{{ ... }}` inside Markdown code

@@ -79,9 +79,11 @@ sitemap: `<name>` does not name a collection (declare it under `collections:`)
 declared collections — `all` always counts.
 
 ```text
-archive `<path>` missing required `kind` field (collection|taxonomy)
+archive `<path>` missing required `kind` field (collection|taxonomy|doc)
 archive `<path>` missing required `permalink` field
-archive `<path>` has unknown kind `<kind>` (expected collection|taxonomy)
+archive `<path>` has unknown kind `<kind>` (expected collection|taxonomy|doc)
+archive `<path>`: `per_page` is not valid on `kind: doc`, which emits one page per doc
+archive `<path>`: `query` is not valid on `kind: doc`; define the filtered collection in config.yaml instead
 ```
 
 Every file in `archives/` needs `kind:` and `permalink:` frontmatter. See

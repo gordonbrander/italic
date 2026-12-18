@@ -2,8 +2,8 @@
 
 An **archive** is a template in `archives/` that generates output pages from a
 collection or taxonomy: paginated blog listings, tag pages, RSS feeds,
-sitemaps. One archive template can emit one page, a paginated series, or a
-whole family of pages (one per tag).
+sitemaps, per-note JSON. One archive template can emit one page, a paginated
+series, or a whole family of pages (one per tag, or one per doc).
 
 ## Collection archives
 
@@ -46,6 +46,44 @@ permalink: /tags/:term/
   <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
+
+## Doc archives
+
+`kind: doc` emits **one page per doc** in a named collection — another format
+of each doc, like a JSON twin of every note. `:slug`, `:yyyy`, `:mm` and `:dd`
+in the permalink expand against that doc (its file stem and date), and the doc
+is exposed as `source`:
+
+```yaml
+---
+kind: doc
+collection: notes
+permalink: /notes/:slug.json
+template: note.json
+---
+```
+
+```text
+{# templates/note.json #}
+{
+  "title": {{ source.title | json_encode() }},
+  "url": {{ source.id_path | permalink | json_encode() }},
+  "html": {{ source.content | json_encode() }}
+}
+```
+
+`source` is the doc this page is generated from — the same shape as a
+document's own `page`. `page` stays the synthesized view page being emitted,
+as on every archive: `page.output_path` is the JSON file, and `page.data`
+holds the archive's frontmatter.
+
+`limit:` caps how many docs get a page (in the collection's order). `per_page:`
+and `query:` are errors here: there is nothing to paginate, and filtering
+belongs in the collection's own definition in `config.yaml`.
+
+Listing filters such as `backlinks` and `related` only work in templates, not
+in an archive body (which renders in the [markup phase](build-pipeline.md)), so
+put anything that uses them in the `template:`.
 
 ## Scoping a taxonomy archive with `query:`
 

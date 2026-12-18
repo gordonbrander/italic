@@ -38,18 +38,19 @@ Tera runs twice per build ([why](build-pipeline.md#consequences-worth-knowing)):
 
 What is in scope depends on what is rendering:
 
-| Variable | Document (body & layout) | Collection archive | Taxonomy archive |
-|----------|--------------------------|--------------------|------------------|
-| `page` | the document | synthesized† | synthesized† |
-| `site` | ✓ | ✓ | ✓ |
-| `data` | ✓ | ✓ | ✓ |
-| `pagination` | — | ✓ | ✓ |
-| `term` | — | — | ✓ (`{slug, text}`) |
+| Variable | Document (body & layout) | Collection archive | Taxonomy archive | Doc archive |
+|----------|--------------------------|--------------------|------------------|-------------|
+| `page` | the document | synthesized† | synthesized† | synthesized† |
+| `site` | ✓ | ✓ | ✓ | ✓ |
+| `data` | ✓ | ✓ | ✓ | ✓ |
+| `pagination` | — | ✓ | ✓ | — |
+| `term` | — | — | ✓ (`{slug, text}`) | — |
+| `source` | — | — | — | ✓ the doc this page is generated from (same shape as a document's `page`) |
 
 † An archive page's `page` is synthesized: `title` and `summary` are `""`,
 `date`/`updated` are the Unix epoch (don't render them), `id_path` equals the
 output path, and `page.data` holds the **archive's own frontmatter** (plus
-injected `pagination`/`term`). Docs returned by `collection()`, `all()`,
+injected `pagination`/`term`/`source`). Docs returned by `collection()`, `all()`,
 `backlinks`, `related`, and `pagination.items` have the same shape as a
 document's `page`.
 

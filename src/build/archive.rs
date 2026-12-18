@@ -1,10 +1,12 @@
 //! The archives phase (spec §6 phase 3). An *archive* is a file in `archives/`
-//! whose frontmatter declares a `kind` — `collection` or `taxonomy` — naming a
-//! collection or taxonomy defined in `config.yaml`. Each archive fans out into
-//! one or more **view pages** over docs that already exist:
+//! whose frontmatter declares a `kind` — `collection`, `taxonomy` or `doc` —
+//! naming a collection or taxonomy defined in `config.yaml`. Each archive fans
+//! out into one or more **view pages** over docs that already exist:
 //!
 //! - **collection** — paginate the named collection into list pages.
 //! - **taxonomy** — one (optionally paginated) archive page per term.
+//! - **doc** — one page per doc in the named collection (e.g. a JSON twin of
+//!   each note), with that doc exposed as `source`.
 //!
 //! Archives read only the *frozen classification* (an `Arc<DocIndex>` of source
 //! docs built by [`crate::build::classify`]); they never read each other's
@@ -59,10 +61,13 @@ pub struct Archive {
     pub query: Option<Query>,
 }
 
-/// The two archive kinds, each naming a classification defined in config.
+/// The archive kinds, each naming a classification defined in config. `Doc`
+/// emits one view page per doc in the named collection, exposing that doc to
+/// the body/template as `source`.
 pub enum ArchiveKind {
     Collection { collection: String },
     Taxonomy { taxonomy: String },
+    Doc { collection: String },
 }
 
 /// Pagination context for a single emitted page, surfaced to the body and
@@ -121,7 +126,7 @@ impl Archive {
 
         let kind_str = data.get("kind").and_then(Value::as_str).ok_or_else(|| {
             anyhow!(
-                "archive `{}` missing required `kind` field (collection|taxonomy)",
+                "archive `{}` missing required `kind` field (collection|taxonomy|doc)",
                 id_path.display()
             )
         })?;
@@ -134,9 +139,13 @@ impl Archive {
                 let taxonomy = required_name(&data, "taxonomy", &id_path)?;
                 ArchiveKind::Taxonomy { taxonomy }
             }
+            "doc" => {
+                let collection = required_name(&data, "collection", &id_path)?;
+                ArchiveKind::Doc { collection }
+            }
             other => {
                 return Err(anyhow!(
-                    "archive `{}` has unknown kind `{}` (expected collection|taxonomy)",
+                    "archive `{}` has unknown kind `{}` (expected collection|taxonomy|doc)",
                     id_path.display(),
                     other
                 ));
@@ -158,6 +167,22 @@ impl Archive {
                 Some(Query::from_yaml_mapping(m)?)
             }
         };
+        if matches!(kind, ArchiveKind::Doc { .. }) {
+            if per_page.is_some() {
+                return Err(anyhow!(
+                    "archive `{}`: `per_page` is not valid on `kind: doc`, which emits \
+                     one page per doc",
+                    id_path.display()
+                ));
+            }
+            if query.is_some() {
+                return Err(anyhow!(
+                    "archive `{}`: `query` is not valid on `kind: doc`; define the \
+                     filtered collection in config.yaml instead",
+                    id_path.display()
+                ));
+            }
+        }
         if query.is_some() && matches!(kind, ArchiveKind::Collection { .. }) {
             return Err(anyhow!(
                 "archive `{}`: `query` is only valid on `kind: taxonomy`; for a \
@@ -277,6 +302,10 @@ fn produce(
             let items: Vec<Doc> = classification.get_collection(collection).cloned().collect();
             paginate(env, site_data, archive, &items, None)
         }
+        ArchiveKind::Doc { collection } => {
+            let items: Vec<&Doc> = classification.get_collection(collection).collect();
+            per_doc(env, site_data, archive, &items)
+        }
         ArchiveKind::Taxonomy { taxonomy } => {
             let mut out = Vec::new();
             let Some(terms) = classification.get_taxonomy(taxonomy) else {
@@ -389,27 +418,57 @@ fn paginate(
             data.insert(Value::String("term".into()), term_value.clone());
         }
 
-        let mut doc = Doc {
-            id_path: output_path.clone(),
-            output_path,
-            template: archive.template.clone(),
-            title: String::new(),
-            summary: String::new(),
-            draft: false,
-            content: archive.body.clone(),
-            markdown: None,
-            terms: std::collections::BTreeMap::new(),
-            date: epoch(),
-            updated: epoch(),
-            redirect_from: Vec::new(),
-            data,
-            links: Vec::new(),
-        };
-
+        let mut doc = view_page(archive, output_path, data);
         markup::render(env, site_data, &mut doc)?;
         pages.push(doc);
     }
     Ok(pages)
+}
+
+/// `kind: doc`: one view page per source doc. The permalink's `:slug`/`:yyyy`/
+/// `:mm`/`:dd` expand against the source doc, and the doc itself is exposed as
+/// `source` (alongside the synthesized `page`, as `term` is for taxonomies).
+fn per_doc(
+    env: &MarkupEnv,
+    site_data: &SiteData,
+    archive: &Archive,
+    items: &[&Doc],
+) -> Result<Vec<Doc>> {
+    let items = match archive.limit.filter(|n| *n > 0) {
+        Some(n) => &items[..items.len().min(n)],
+        None => items,
+    };
+    items
+        .iter()
+        .map(|source| {
+            let output_path =
+                permalink::expand(&archive.permalink, &source.id_path, &source.date, None);
+            let mut data = archive.data.clone();
+            data.insert(
+                Value::String("source".into()),
+                serde_yaml_ng::to_value(source).context("serializing source context")?,
+            );
+            let mut doc = view_page(archive, output_path, data);
+            markup::render(env, site_data, &mut doc)?;
+            Ok(doc)
+        })
+        .collect()
+}
+
+/// The synthesized `page` for an archive-emitted view page: identity is its
+/// output path, the body is the archive's, and `data` carries the archive's
+/// frontmatter plus the injected context (`pagination`, `term`, `source`).
+fn view_page(archive: &Archive, output_path: PathBuf, data: Mapping) -> Doc {
+    Doc {
+        id_path: output_path.clone(),
+        output_path,
+        template: archive.template.clone(),
+        content: archive.body.clone(),
+        date: epoch(),
+        updated: epoch(),
+        data,
+        ..Doc::default()
+    }
 }
 
 fn epoch() -> DateTime<Utc> {
@@ -503,6 +562,37 @@ mod tests {
         // Unknown query keys are rejected by the reused `Query` parser.
         let source = "---\nkind: taxonomy\ntaxonomy: tags\npermalink: /tags/:term/\nquery:\n  paht: x\n---\nBODY";
         assert!(Archive::parse(PathBuf::from("tags.html"), source).is_err());
+    }
+
+    #[test]
+    fn parse_doc_archive() {
+        let source =
+            "---\nkind: doc\ncollection: notes\npermalink: /notes/:slug.json\nlimit: 5\n---\nBODY";
+        let a = Archive::parse(PathBuf::from("note.json"), source).unwrap();
+        assert_eq!(a.permalink, "/notes/:slug.json");
+        assert_eq!(a.limit, Some(5));
+        match a.kind {
+            ArchiveKind::Doc { collection } => assert_eq!(collection, "notes"),
+            _ => panic!("expected doc kind"),
+        }
+    }
+
+    #[test]
+    fn parse_doc_kind_requires_collection_name() {
+        let source = "---\nkind: doc\npermalink: /notes/:slug.json\n---\nBODY";
+        assert!(Archive::parse(PathBuf::from("x.json"), source).is_err());
+    }
+
+    #[test]
+    fn parse_doc_archive_with_per_page_errors() {
+        let source = "---\nkind: doc\ncollection: notes\npermalink: /notes/:slug.json\nper_page: 1\n---\nBODY";
+        assert!(Archive::parse(PathBuf::from("x.json"), source).is_err());
+    }
+
+    #[test]
+    fn parse_doc_archive_with_query_errors() {
+        let source = "---\nkind: doc\ncollection: notes\npermalink: /notes/:slug.json\nquery:\n  path: \"notes/**\"\n---\nBODY";
+        assert!(Archive::parse(PathBuf::from("x.json"), source).is_err());
     }
 
     fn write_archive(base: &std::path::Path, layer: &str, rel: &str, body: &str) {
