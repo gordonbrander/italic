@@ -1,4 +1,5 @@
 use crate::frontmatter;
+use crate::id::Id;
 use crate::permalink;
 use crate::slug;
 use anyhow::{Context, Result};
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize)]
 pub struct Doc {
-    pub id_path: PathBuf,
+    pub id: Id,
     pub output_path: PathBuf,
     pub template: Option<String>,
     pub title: String,
@@ -44,7 +45,7 @@ pub struct Doc {
     /// `build::redirect`). Read from the `redirect_from:` frontmatter sequence.
     pub redirect_from: Vec<String>,
     pub data: Mapping,
-    pub links: Vec<PathBuf>,
+    pub links: Vec<Id>,
 }
 
 /// Read-only projection of `Doc` used as the frozen index view during the
@@ -56,7 +57,7 @@ pub struct Doc {
 /// markup-phase state.
 #[derive(Clone, Serialize)]
 pub struct DocMeta {
-    pub id_path: PathBuf,
+    pub id: Id,
     pub output_path: PathBuf,
     pub title: String,
     pub summary: String,
@@ -68,7 +69,7 @@ pub struct DocMeta {
 impl From<&Doc> for DocMeta {
     fn from(doc: &Doc) -> DocMeta {
         DocMeta {
-            id_path: doc.id_path.clone(),
+            id: doc.id.clone(),
             output_path: doc.output_path.clone(),
             title: doc.title.clone(),
             summary: doc.summary.clone(),
@@ -79,7 +80,7 @@ impl From<&Doc> for DocMeta {
     }
 }
 
-/// Derived from `id_path` extension at dispatch time — there is no `kind`
+/// Derived from `id` extension at dispatch time — there is no `kind`
 /// field on `Doc` to keep in sync. `read::run` filters authored content to
 /// `md|html|yaml`. The default arm is `Raw` so generator-emitted docs
 /// (`.xml`, etc.) and authored `.html` pass through Tera without running
@@ -105,7 +106,7 @@ impl From<&Path> for DocKind {
 impl Default for Doc {
     fn default() -> Doc {
         Doc {
-            id_path: PathBuf::new(),
+            id: Id::content(PathBuf::new()),
             output_path: PathBuf::new(),
             template: None,
             title: String::new(),
@@ -129,10 +130,11 @@ impl Doc {
     /// `terms`, `date`, …) stay at their defaults until [`Doc::uplift_frontmatter`] runs;
     /// `output_path` starts as the path-mirroring default so an un-uplifted Doc
     /// still has a sane location.
-    pub fn new(id_path: PathBuf, content: String, data: Mapping) -> Doc {
-        let output_path = permalink::default_for(&id_path);
+    pub fn new(id: impl Into<Id>, content: String, data: Mapping) -> Doc {
+        let id = id.into();
+        let output_path = permalink::default_for(id.path());
         Doc {
-            id_path,
+            id,
             output_path,
             content,
             data,
@@ -164,52 +166,52 @@ impl Doc {
         if let Some(updated) = parse_date(self.data.get("updated")) {
             self.updated = updated;
         }
-        self.output_path = resolve_output_path(&self.id_path, &self.data, &self.date);
+        self.output_path = resolve_output_path(self.id.path(), &self.data, &self.date);
     }
 
     /// Split frontmatter out of `source` and build a Doc (un-uplifted; call
     /// [`Doc::uplift_frontmatter`] to derive fields). Returns Err only if a present
     /// frontmatter block contains malformed YAML; missing or unterminated
     /// frontmatter is silently treated as no frontmatter (see `frontmatter::split`).
-    pub fn parse(id_path: PathBuf, source: &str) -> Result<Doc> {
+    pub fn parse(id: impl Into<Id>, source: &str) -> Result<Doc> {
         let (data, body) = frontmatter::parse(source)?;
-        Ok(Doc::new(id_path, body, data))
+        Ok(Doc::new(id, body, data))
     }
 
     /// Build a Doc from a `.yaml` source: the whole file is the data map; the
     /// `content` field (if present and a string) becomes the body. Non-string
     /// or missing `content` defaults to an empty body. Un-uplifted; call
     /// [`Doc::uplift_frontmatter`] to derive fields.
-    pub fn parse_yaml(id_path: PathBuf, source: &str) -> Result<Doc> {
+    pub fn parse_yaml(id: impl Into<Id>, source: &str) -> Result<Doc> {
         let (data, content) = frontmatter::parse_yaml(source)?;
-        Ok(Doc::new(id_path, content, data))
+        Ok(Doc::new(id, content, data))
     }
 
-    /// Returns the kind of this doc as derived from `id_path`'s extension.
+    /// Returns the kind of this doc as derived from `id`'s extension.
     /// `.md` → Markdown; `.yaml` → Yaml; everything else → Raw. Authored
     /// content always has one of those three extensions (read::run filters);
     /// generator-emitted docs can have anything (e.g. `.xml`) and need the
     /// Raw (Tera-only, no Markdown render) treatment.
     pub fn kind(&self) -> DocKind {
-        DocKind::from(self.id_path.as_path())
+        DocKind::from(self.id.path())
     }
 
-    /// Read `content_dir.join(id_path)` from disk, parse it, seed `date`/`updated`
+    /// Read `content_dir.join(id)` from disk, parse it, seed `date`/`updated`
     /// from filesystem metadata, then uplift frontmatter — which overrides those
     /// dates when the frontmatter supplies parseable values. So frontmatter wins
     /// and the filesystem fills in (`date`: created → modified; `updated`: modified).
-    pub fn load(content_dir: &Path, id_path: &Path, taxonomies: &[String]) -> Result<Doc> {
-        let fs_path = content_dir.join(id_path);
+    pub fn load(content_dir: &Path, id: &Path, taxonomies: &[String]) -> Result<Doc> {
+        let fs_path = content_dir.join(id);
         let source = fs::read_to_string(&fs_path)
             .with_context(|| format!("could not read {}", fs_path.display()))?;
         let meta = fs::metadata(&fs_path)
             .with_context(|| format!("could not stat {}", fs_path.display()))?;
-        let (data, body) = match DocKind::from(id_path) {
+        let (data, body) = match DocKind::from(id) {
             DocKind::Yaml => frontmatter::parse_yaml(&source),
             _ => frontmatter::parse(&source),
         }
         .with_context(|| format!("could not parse {}", fs_path.display()))?;
-        let mut doc = Doc::new(id_path.to_path_buf(), body, data);
+        let mut doc = Doc::new(id.to_path_buf(), body, data);
         // Seed dates from the filesystem (created → modified for `date`, modified
         // for `updated`). `uplift_frontmatter` then overwrites either one when
         // frontmatter supplies a parseable value, and computes `output_path`
@@ -242,10 +244,10 @@ impl Doc {
     }
 }
 
-fn resolve_output_path(id_path: &Path, data: &Mapping, date: &DateTime<Utc>) -> PathBuf {
+fn resolve_output_path(id: &Path, data: &Mapping, date: &DateTime<Utc>) -> PathBuf {
     match data.get("permalink").and_then(Value::as_str) {
-        Some(pattern) => permalink::expand(pattern, id_path, date, None),
-        None => permalink::default_for(id_path),
+        Some(pattern) => permalink::expand(pattern, id, date, None),
+        None => permalink::default_for(id),
     }
 }
 
@@ -333,8 +335,8 @@ mod tests {
     }
 
     /// Construct a Doc and uplift its metadata — the read-phase pairing.
-    fn uplifted(id_path: &str, content: &str, data: Mapping, taxonomies: &[String]) -> Doc {
-        let mut d = Doc::new(PathBuf::from(id_path), content.to_string(), data);
+    fn uplifted(id: &str, content: &str, data: Mapping, taxonomies: &[String]) -> Doc {
+        let mut d = Doc::new(PathBuf::from(id), content.to_string(), data);
         d.uplift_frontmatter(taxonomies);
         d
     }

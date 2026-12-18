@@ -12,12 +12,12 @@ Returns the members of a collection declared under `collections:` in
 | Kwarg | Required | Meaning |
 |-------|----------|---------|
 | `name` | yes | Collection name. `collection(name="typo")` returns an empty list, not an error. |
-| `omit` | no | Array of `id_path` strings to exclude; layers on top of the collection's definition-time `omit`. |
+| `omit` | no | Array of `id` strings to exclude; layers on top of the collection's definition-time `omit`. |
 | `limit` | no | Max items; applied after `omit`. |
 
 ```jinja
-{% for post in collection(name="recent_posts", omit=[page.id_path], limit=5) %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+{% for post in collection(name="recent_posts", omit=[page.id], limit=5) %}
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -30,7 +30,7 @@ filter, redeclare `all` in config, pipe through
 
 ```jinja
 {% for doc in all() %}
-  <a href="{{ doc.id_path | link }}">{{ doc.title }}</a>
+  <a href="{{ doc.id | link }}">{{ doc.title }}</a>
 {% endfor %}
 ```
 
@@ -42,18 +42,18 @@ deterministically with [`entries`](doc-list-filters.md#entries--iterate-a-map-in
 ```jinja
 {% for slug, docs in taxonomy(name="tags") %}
   <h2>{{ slug }}</h2>
-  {% for post in docs %}<a href="{{ post.id_path | permalink }}">{{ post.title }}</a>{% endfor %}
+  {% for post in docs %}<a href="{{ post.id | permalink }}">{{ post.title }}</a>{% endfor %}
 {% endfor %}
 ```
 
-## `doc(id_path=...)` — look up a single doc
+## `doc(id=...)` — look up a single doc
 
-Fetch one document by `id_path`. Returns none for an unknown path, so guard
+Fetch one document by `id`. Returns none for an unknown path, so guard
 with `{% if %}` rather than failing the build:
 
 ```jinja
-{% set about = doc(id_path="about.md") %}
-{% if about %}<a href="{{ about.id_path | link }}">{{ about.title }}</a>{% endif %}
+{% set about = doc(id="about.md") %}
+{% if about %}<a href="{{ about.id | link }}">{{ about.title }}</a>{% endif %}
 ```
 
 ## `dir(path=...)` — parent directory of a path

@@ -1,12 +1,13 @@
 use crate::doc::{Doc, DocMeta};
 use crate::html;
+use crate::id::Id;
 use crate::permalink;
 use crate::slug;
 use comrak::nodes::{AstNode, NodeValue};
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
-/// Group docs by the slugified file-stem of their `id_path` — the key a
+/// Group docs by the slugified file-stem of their `id` — the key a
 /// wikilink target is matched against (spec §8). Built once per markup env so
 /// each `resolve` is a hash lookup over a small candidate set rather than a
 /// full re-slugifying scan of every doc (was O(N²·W) over a build). The key
@@ -16,7 +17,8 @@ pub fn build_stem_index(docs: &[DocMeta]) -> HashMap<String, Vec<DocMeta>> {
     let mut index: HashMap<String, Vec<DocMeta>> = HashMap::new();
     for doc in docs {
         let stem = doc
-            .id_path
+            .id
+            .path()
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("");
@@ -41,22 +43,22 @@ pub fn build_stem_index(docs: &[DocMeta]) -> HashMap<String, Vec<DocMeta>> {
 /// same markup the previous scanner emitted, rendered verbatim because the
 /// markup env sets `render.unsafe_`.
 ///
-/// Returns the deduplicated list of resolved target `id_path`s — the source
+/// Returns the deduplicated list of resolved target `id`s — the source
 /// doc's links (consumed by Phase 10 backlinks). This is the one piece of
 /// cross-doc state the markup phase produces, so the caller must assign it to
 /// `doc.links`.
 ///
 /// Spec §8: global stem-slug match across all docs; ties broken by minimum
 /// directory distance to the source, then by lexicographically smallest
-/// `id_path`. An optional path prefix `[[dir/sub/Name]]` (anchored at the
+/// `id`. An optional path prefix `[[dir/sub/Name]]` (anchored at the
 /// vault root, slugified componentwise) restricts the candidate set to docs
 /// whose parent directory matches that prefix exactly.
 pub fn resolve_in_ast<'a>(
     root: &'a AstNode<'a>,
     source: &Doc,
     stem_index: &HashMap<String, Vec<DocMeta>>,
-) -> Vec<PathBuf> {
-    let mut links: Vec<PathBuf> = Vec::new();
+) -> Vec<Id> {
+    let mut links: Vec<Id> = Vec::new();
 
     // Collect first, then mutate: detaching a node's children mid-traversal
     // would disturb the `descendants()` iterator.
@@ -70,7 +72,7 @@ pub fn resolve_in_ast<'a>(
             NodeValue::WikiLink(w) => w.url.clone(),
             _ => continue,
         };
-        let (html, resolved) = resolve_link(&raw, &node_text(node), &source.id_path, stem_index);
+        let (html, resolved) = resolve_link(&raw, &node_text(node), source.id.path(), stem_index);
         if let Some(id) = resolved.filter(|id| !links.contains(id)) {
             links.push(id);
         }
@@ -81,23 +83,23 @@ pub fn resolve_in_ast<'a>(
 }
 
 /// Resolve one wikilink target to its replacement HTML, plus the resolved doc's
-/// `id_path` (for the caller's backlink list) when it matched.
+/// `id` (for the caller's backlink list) when it matched.
 ///
 /// A `#heading` fragment is split off *before* resolving so the note lookup key
 /// stays clean (`note`, not `note-heading`), then re-attached to the href. A
 /// resolved target yields `<a class="wikilink">`; an unresolved one yields
-/// `<span class="nolink">` and no id_path.
+/// `<span class="nolink">` and no id.
 fn resolve_link(
     raw: &str,
     display: &str,
-    source_id_path: &Path,
+    source_id: &Path,
     stem_index: &HashMap<String, Vec<DocMeta>>,
-) -> (String, Option<PathBuf>) {
+) -> (String, Option<Id>) {
     let (link_target, fragment) = split_target_fragment(raw);
-    match resolve(link_target, source_id_path, stem_index) {
+    match resolve(link_target, source_id, stem_index) {
         Some(doc) => (
             render_link(&link_url(&doc.output_path, fragment), display),
-            Some(doc.id_path.clone()),
+            Some(doc.id.clone()),
         ),
         None => (render_nolink(display), None),
     }
@@ -210,11 +212,11 @@ pub(super) fn prefix_matches(parent: &Path, prefix: &str) -> bool {
 /// and scan the full doc set. Among candidates whose stem-slug matches —
 /// and, if a prefix is given, whose parent dir also matches — pick the one
 /// with the smallest directory distance from the source. Ties are broken
-/// by the lexicographically smallest `id_path` so output is deterministic
+/// by the lexicographically smallest `id` so output is deterministic
 /// across runs and platforms.
 fn resolve<'a>(
     target: &str,
-    source_id_path: &Path,
+    source_id: &Path,
     stem_index: &'a HashMap<String, Vec<DocMeta>>,
 ) -> Option<&'a DocMeta> {
     let (prefix, stem) = split_prefix_stem(target);
@@ -223,7 +225,7 @@ fn resolve<'a>(
         return None;
     }
     let empty = Path::new("");
-    let source_dir = source_id_path.parent().unwrap_or(empty);
+    let source_dir = source_id.parent().unwrap_or(empty);
 
     // Candidates are pre-grouped by slugified stem, so the old per-doc stem
     // re-slugify-and-compare is already done — only the prefix/distance/lexical
@@ -231,7 +233,7 @@ fn resolve<'a>(
     let candidates = stem_index.get(&stem_slug)?;
     let mut best: Option<(&DocMeta, usize)> = None;
     for doc in candidates {
-        let cand_dir = doc.id_path.parent().unwrap_or(empty);
+        let cand_dir = doc.id.path().parent().unwrap_or(empty);
         if let Some(p) = prefix
             && !prefix_matches(cand_dir, p)
         {
@@ -241,7 +243,7 @@ fn resolve<'a>(
         best = match best {
             None => Some((doc, dist)),
             Some((curr, curr_dist)) => {
-                let better = dist < curr_dist || (dist == curr_dist && doc.id_path < curr.id_path);
+                let better = dist < curr_dist || (dist == curr_dist && doc.id < curr.id);
                 if better {
                     Some((doc, dist))
                 } else {
@@ -256,22 +258,24 @@ fn resolve<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
+    use std::path::{Path, PathBuf};
 
-    fn source_doc(id_path: &str) -> Doc {
+    fn source_doc(id: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             ..Default::default()
         }
     }
 
-    fn doc_at(id_path: &str) -> DocMeta {
-        DocMeta::from(&source_doc(id_path))
+    fn doc_at(id: &str) -> DocMeta {
+        DocMeta::from(&source_doc(id))
     }
 
-    fn doc_with_permalink(id_path: &str, output_path: &str) -> DocMeta {
+    fn doc_with_permalink(id: &str, output_path: &str) -> DocMeta {
         let d = Doc {
-            id_path: PathBuf::from(id_path),
+            id: Id::content(id),
             output_path: PathBuf::from(output_path),
             ..Default::default()
         };
@@ -279,15 +283,15 @@ mod tests {
     }
 
     /// Build the stem index from `docs` and resolve `target`, returning the
-    /// winning candidate's `id_path` (the only field these tests assert on).
-    fn resolve_id(target: &str, source_id: &Path, docs: &[DocMeta]) -> Option<PathBuf> {
+    /// winning candidate's `id` (the only field these tests assert on).
+    fn resolve_id(target: &str, source_id: &Path, docs: &[DocMeta]) -> Option<Id> {
         let idx = build_stem_index(docs);
-        resolve(target, source_id, &idx).map(|d| d.id_path.clone())
+        resolve(target, source_id, &idx).map(|d| d.id.clone())
     }
 
     /// Parse `body` as Markdown with the wikilink extension, resolve wikilinks
     /// on the AST, and render to HTML — the same path `markup::render` drives.
-    fn render_md(body: &str, source: &Doc, docs: &[DocMeta]) -> (String, Vec<PathBuf>) {
+    fn render_md(body: &str, source: &Doc, docs: &[DocMeta]) -> (String, Vec<Id>) {
         let arena = comrak::Arena::new();
         let mut options = comrak::Options::default();
         options.render.r#unsafe = true;
@@ -306,7 +310,7 @@ mod tests {
         let docs = vec![DocMeta::from(&source), doc_at("blog/b.md")];
         let (out, links) = render_md("see [[b]]", &source, &docs);
         assert!(out.contains(r#"<a class="wikilink" href="/blog/b.html">b</a>"#));
-        assert_eq!(links, vec![PathBuf::from("blog/b.md")]);
+        assert_eq!(links, vec![Id::content("blog/b.md")]);
     }
 
     #[test]
@@ -315,7 +319,7 @@ mod tests {
         let docs = vec![DocMeta::from(&source), doc_at("hello.md")];
         let (out, links) = render_md("see [[hello]]", &source, &docs);
         assert!(out.contains(r#"href="/hello.html""#));
-        assert_eq!(links, vec![PathBuf::from("hello.md")]);
+        assert_eq!(links, vec![Id::content("hello.md")]);
     }
 
     #[test]
@@ -348,7 +352,7 @@ mod tests {
         let source = source_doc("a.md");
         let docs = vec![DocMeta::from(&source), doc_at("b.md"), doc_at("c.md")];
         let (_, links) = render_md("[[b]] and [[c]]", &source, &docs);
-        assert_eq!(links, vec![PathBuf::from("b.md"), PathBuf::from("c.md")]);
+        assert_eq!(links, vec![Id::content("b.md"), Id::content("c.md")]);
     }
 
     #[test]
@@ -356,7 +360,7 @@ mod tests {
         let source = source_doc("a.md");
         let docs = vec![DocMeta::from(&source), doc_at("b.md")];
         let (_, links) = render_md("[[b]] [[b]] [[b|again]]", &source, &docs);
-        assert_eq!(links, vec![PathBuf::from("b.md")]);
+        assert_eq!(links, vec![Id::content("b.md")]);
     }
 
     #[test]
@@ -411,23 +415,23 @@ mod tests {
             doc_at("hello.md"),      // parent-dir candidate
             doc_at("blog/hello.md"), // same-dir candidate (should win)
         ];
-        let hit = resolve_id("hello", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("blog/hello.md"));
+        let hit = resolve_id("hello", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("blog/hello.md"));
     }
 
     #[test]
     fn resolve_slugifies_target() {
         let source = doc_at("a.md");
         let docs = vec![doc_at("hello-world.md")];
-        let hit = resolve_id("Hello World", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("hello-world.md"));
+        let hit = resolve_id("Hello World", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("hello-world.md"));
     }
 
     #[test]
     fn resolve_returns_none_when_no_match() {
         let source = doc_at("a.md");
         let docs = vec![doc_at("other.md")];
-        assert!(resolve_id("missing", &source.id_path, &docs).is_none());
+        assert!(resolve_id("missing", source.id.path(), &docs).is_none());
     }
 
     #[test]
@@ -436,8 +440,8 @@ mod tests {
         // subtree does — the global lookup must find it.
         let source = doc_at("blog/2025/post.md");
         let docs = vec![doc_at("reference/glossary.md")];
-        let hit = resolve_id("Glossary", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("reference/glossary.md"));
+        let hit = resolve_id("Glossary", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("reference/glossary.md"));
     }
 
     #[test]
@@ -447,18 +451,18 @@ mod tests {
         // (dist 3) from blog/2025/post.md.
         let source = doc_at("blog/2025/post.md");
         let docs = vec![doc_at("reference/glossary.md"), doc_at("blog/glossary.md")];
-        let hit = resolve_id("Glossary", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("blog/glossary.md"));
+        let hit = resolve_id("Glossary", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("blog/glossary.md"));
     }
 
     #[test]
     fn resolve_lexicographic_tiebreaker_on_equal_distance() {
         // Two candidates equidistant from source — pick the lexicographically
-        // smaller id_path for determinism.
+        // smaller id for determinism.
         let source = doc_at("root.md");
         let docs = vec![doc_at("zeta/glossary.md"), doc_at("alpha/glossary.md")];
-        let hit = resolve_id("Glossary", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("alpha/glossary.md"));
+        let hit = resolve_id("Glossary", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("alpha/glossary.md"));
     }
 
     #[test]
@@ -467,8 +471,8 @@ mod tests {
         // resolve only to the prefix-matching candidate.
         let source = doc_at("blog/2025/post.md");
         let docs = vec![doc_at("blog/glossary.md"), doc_at("reference/glossary.md")];
-        let hit = resolve_id("reference/Glossary", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("reference/glossary.md"));
+        let hit = resolve_id("reference/Glossary", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("reference/glossary.md"));
     }
 
     #[test]
@@ -477,7 +481,7 @@ mod tests {
         // the root — explicit prefixes are absolute.
         let source = doc_at("a.md");
         let docs = vec![doc_at("hello.md")];
-        assert!(resolve_id("missing/Hello", &source.id_path, &docs).is_none());
+        assert!(resolve_id("missing/Hello", source.id.path(), &docs).is_none());
     }
 
     #[test]
@@ -486,8 +490,8 @@ mod tests {
         // candidate directory of the same slug.
         let source = doc_at("a.md");
         let docs = vec![doc_at("blog-posts/hello.md")];
-        let hit = resolve_id("Blog Posts/Hello", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("blog-posts/hello.md"));
+        let hit = resolve_id("Blog Posts/Hello", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("blog-posts/hello.md"));
     }
 
     #[test]
@@ -496,8 +500,8 @@ mod tests {
         // root-level doc, not a nested one.
         let source = doc_at("blog/post.md");
         let docs = vec![doc_at("blog/hello.md"), doc_at("hello.md")];
-        let hit = resolve_id("/Hello", &source.id_path, &docs).unwrap();
-        assert_eq!(hit, PathBuf::from("hello.md"));
+        let hit = resolve_id("/Hello", source.id.path(), &docs).unwrap();
+        assert_eq!(hit, Id::content("hello.md"));
     }
 
     #[test]
@@ -540,7 +544,7 @@ mod tests {
             out.contains(r#"href="/blog/b.html#some-heading""#),
             "got: {out}"
         );
-        assert_eq!(links, vec![PathBuf::from("blog/b.md")]);
+        assert_eq!(links, vec![Id::content("blog/b.md")]);
     }
 
     /// Block references need no code here: `slugify` drops the `^`, so the href
@@ -552,7 +556,7 @@ mod tests {
         let docs = vec![DocMeta::from(&source), doc_at("blog/b.md")];
         let (out, links) = render_md("see [[b#^Abc-1]]", &source, &docs);
         assert!(out.contains(r#"href="/blog/b.html#abc-1""#), "got: {out}");
-        assert_eq!(links, vec![PathBuf::from("blog/b.md")]);
+        assert_eq!(links, vec![Id::content("blog/b.md")]);
     }
 
     #[test]

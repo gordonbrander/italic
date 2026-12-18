@@ -89,7 +89,7 @@ The closest relative — Zola also uses Tera, so templates mostly port directly.
 Differences to mind:
 
 - Context names differ: Zola's `page.permalink`/`section` model vs. italic's
-  `page.id_path` + URL filters; there are no "sections" — use
+  `page.id` + URL filters; there are no "sections" — use
   [collections](collections.md).
 - Zola's `_index.md` section pages become [archives](archives.md).
 - `taxonomies` move from per-page config syntax to a plain `taxonomies:` array
@@ -106,6 +106,22 @@ Differences to mind:
    instead of 404.
 4. Port layouts to Tera one at a time, starting with `base.html`.
 5. Wire archives for listings and feeds.
+
+## Upgrading from an earlier italic
+
+**`id_path` became `id`, and ids are URIs.** Every doc's identity is now
+`scheme:path` — `content:posts/hello.md` for authored docs (see
+[content model](content-model.md#id-a-documents-identity)). In templates:
+
+- `page.id_path` / `post.id_path` → `page.id` / `post.id`.
+- `doc(id_path="about.md")` → `doc(id="about.md")`.
+- The `filter_by_id_path` filter → `filter_by_id`.
+- Anywhere you write an id (`doc(id=…)`, `omit=[…]`, `| permalink`), a bare
+  path still works and means `content:`. Printed ids (`{{ page.id }}`) now
+  carry the `content:` prefix — check templates that display or compare them.
+
+`.italic/bsky.yaml` moves to format version 2 (keys are ids). Italic upgrades a
+version-1 file on load, so no manual step is needed.
 
 ## See also
 

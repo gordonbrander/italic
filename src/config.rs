@@ -593,7 +593,7 @@ fn parse_related(map: &Mapping) -> Result<Related> {
             Some("limit") => {
                 return Err(anyhow::anyhow!(
                     "related: `limit` is no longer a config key — pass it to the \
-                     filter instead, e.g. `page.id_path | related(limit=5)`"
+                     filter instead, e.g. `page.id | related(limit=5)`"
                 ));
             }
             other => {

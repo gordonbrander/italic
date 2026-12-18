@@ -65,13 +65,13 @@ And four template filters build URLs from paths:
 
 | Filter | Input | Output |
 |--------|-------|--------|
-| `permalink` | `id_path` | Absolute URL (`site.url` + output path). |
-| `link` | `id_path` | Root-relative URL. |
+| `permalink` | `id` | Absolute URL (`site.url` + output path). |
+| `link` | `id` | Root-relative URL. |
 | `relative_url` | any path | `base_path` + `/` + path. |
 | `absolute_url` | any path | `site.url` + `base_path` + `/` + path. |
 
 Rule of thumb: `permalink`/`link` for linking to *documents* (they resolve
-`id_path` to wherever the document actually renders), `relative_url`/
+`id` to wherever the document actually renders), `relative_url`/
 `absolute_url` for *assets* and hand-built paths. Feeds and social tags want
 the absolute forms; in-site navigation is happy with the relative ones. When
 `site.url` is unset, absolute filters degrade gracefully to root-relative.

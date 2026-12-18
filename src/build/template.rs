@@ -47,7 +47,7 @@ fn render(env: &Tera, site_data: &SiteData, doc: &Doc) -> Result<Output> {
         return Ok(Output {
             output_path: doc.output_path.clone(),
             content: doc.content.clone(),
-            id_path: doc.id_path.clone(),
+            id: doc.id.clone(),
         });
     };
 
@@ -64,16 +64,12 @@ fn render(env: &Tera, site_data: &SiteData, doc: &Doc) -> Result<Output> {
     if let Some(source) = doc.data.get("source") {
         ctx.insert("source", source);
     }
-    let content = env.render(template_name, &ctx).with_context(|| {
-        format!(
-            "rendering template `{}` for {}",
-            template_name,
-            doc.id_path.display()
-        )
-    })?;
+    let content = env
+        .render(template_name, &ctx)
+        .with_context(|| format!("rendering template `{}` for {}", template_name, doc.id))?;
     Ok(Output {
         output_path: doc.output_path.clone(),
         content,
-        id_path: doc.id_path.clone(),
+        id: doc.id.clone(),
     })
 }

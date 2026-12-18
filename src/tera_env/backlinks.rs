@@ -4,22 +4,21 @@
 use crate::backlinks::Backlinks;
 use crate::doc_index::DocIndex;
 use crate::query::{OrderKey, SortDir};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tera::{Error, Kwargs, State, Tera, TeraResult, Value};
 
 /// Register `backlinks` as a Tera filter on `env`. Usage:
-/// `{{ doc.id_path | backlinks(order_by="title", sort="asc") }}`. The piped
-/// value is the target doc's `id_path`; returns a list of docs whose
+/// `{{ doc.id | backlinks(order_by="title", sort="asc") }}`. The piped
+/// value is the target doc's `id`; returns a list of docs whose
 /// `links` contain it. Template-env only — spec §11 forbids index-listing
 /// filters in the markup env. Reads through the shared [`DocIndex`].
 pub fn register(env: &mut Tera, index: Arc<DocIndex>) {
     env.register_filter(
         "backlinks",
-        move |id_path: &str, kwargs: Kwargs, _: &State| -> TeraResult<Value> {
-            let target = Path::new(id_path);
+        move |id: &str, kwargs: Kwargs, _: &State| -> TeraResult<Value> {
+            let target = super::parse_id(id)?;
             let b = from_kwargs(&kwargs)?;
-            let results = index.list_backlinks(target, &b);
+            let results = index.list_backlinks(&target, &b);
             Value::try_from_serializable(&results)
         },
     );
@@ -56,7 +55,7 @@ fn from_kwargs(kwargs: &Kwargs) -> TeraResult<Backlinks> {
     }
 
     if let Some(omit) = kwargs.get::<Vec<String>>("omit")? {
-        b.omit = omit.into_iter().map(PathBuf::from).collect();
+        b.omit = super::parse_ids(omit)?;
     }
 
     if let Some(n) = kwargs.get::<usize>("limit")? {
@@ -113,8 +112,8 @@ mod tests {
         assert_eq!(
             b.omit,
             vec![
-                std::path::PathBuf::from("a.md"),
-                std::path::PathBuf::from("b.md")
+                crate::id::Id::content("a.md"),
+                crate::id::Id::content("b.md")
             ]
         );
     }

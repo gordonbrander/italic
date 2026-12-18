@@ -17,7 +17,7 @@ permalink: /blog/
 per_page: 10
 ---
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -43,7 +43,7 @@ permalink: /tags/:term/
 ---
 <h1>{{ term.text }}</h1>
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -67,7 +67,7 @@ template: note.json
 {# templates/note.json #}
 {
   "title": {{ source.title | json_encode() }},
-  "url": {{ source.id_path | permalink | json_encode() }},
+  "url": {{ source.id | permalink | json_encode() }},
   "html": {{ source.content | json_encode() }}
 }
 ```
@@ -107,7 +107,7 @@ query:
 ---
 <h1>{{ term.text }}</h1>
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -116,7 +116,7 @@ A term whose docs are *all* filtered out emits no page, so a tag used only outsi
 `kind: collection` archive it's an error, since a collection archive already draws
 from its named collection's query; define the filtered collection in `config.yaml`
 instead. The render-phase counterpart for one-off scoping inside a template is the
-[`filter_by_id_path`](doc-list-filters.md#filter_by_id_path--keep-docs-matching-a-path-glob)
+[`filter_by_id`](doc-list-filters.md#filter_by_id--keep-docs-matching-a-path-glob)
 filter.
 
 ## Capping with `limit`
@@ -133,7 +133,7 @@ limit: 100      # paginate at most the first 100 items…
 per_page: 10    # …10 per page → 10 pages
 ---
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 

@@ -340,6 +340,7 @@ pub fn publication(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
     use chrono::{DateTime, NaiveDate, Utc};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -381,7 +382,7 @@ mod tests {
         tags.insert("tutorial".into(), "Tutorial".into());
         tags.insert("atproto".into(), "atproto".into());
         Doc {
-            id_path: PathBuf::from("blog/getting-started.md"),
+            id: Id::content("blog/getting-started.md"),
             output_path: PathBuf::from("blog/getting-started/index.html"),
             title: "Getting Started".into(),
             summary: "Learn how to publish.".into(),

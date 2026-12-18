@@ -32,14 +32,14 @@ cp -R ~/vault/* content/     # keep your existing structure
   <aside>
     <h2>Linked from</h2>
     <ul>
-    {% for src in page.id_path | backlinks %}
-      <li><a href="{{ src.id_path | link }}">{{ src.title }}</a></li>
+    {% for src in page.id | backlinks %}
+      <li><a href="{{ src.id | link }}">{{ src.title }}</a></li>
     {% endfor %}
     </ul>
     <h2>Related</h2>
     <ul>
-    {% for doc in page.id_path | related(limit=5) %}
-      <li><a href="{{ doc.id_path | link }}">{{ doc.title }}</a></li>
+    {% for doc in page.id | related(limit=5) %}
+      <li><a href="{{ doc.id | link }}">{{ doc.title }}</a></li>
     {% endfor %}
     </ul>
   </aside>
@@ -87,7 +87,7 @@ permalink: /tags/:term/
 template: base.html
 ---
 {% for post in pagination.items %}
-  <p><a href="{{ post.id_path | permalink }}">{{ post.title }}</a></p>
+  <p><a href="{{ post.id | permalink }}">{{ post.title }}</a></p>
 {% endfor %}
 ```
 
@@ -105,7 +105,7 @@ template: base.html
 ---
 {% for post in pagination.items %}
   <p>
-    <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+    <a href="{{ post.id | permalink }}">{{ post.title }}</a>
     <time>{{ post.date | date(format="%Y-%m-%d") }}</time>
   </p>
 {% endfor %}

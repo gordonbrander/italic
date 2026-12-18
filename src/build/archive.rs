@@ -22,6 +22,7 @@ use crate::build::markup;
 use crate::config::{self, Config, Feed, Sitemap};
 use crate::doc::{Doc, DocMeta};
 use crate::doc_index::DocIndex;
+use crate::id::Id;
 use crate::permalink;
 use crate::query::Query;
 use crate::site_data::SiteData;
@@ -38,7 +39,7 @@ use std::sync::Arc;
 /// One file in `archives/`. The body is the Tera template each emitted page
 /// renders; `kind` selects what it iterates.
 pub struct Archive {
-    pub id_path: PathBuf,
+    pub id: PathBuf,
     pub kind: ArchiveKind,
     pub per_page: Option<usize>,
     /// Max items this archive paginates over, before `per_page` splits them into
@@ -97,7 +98,7 @@ pub struct Term {
 impl Archive {
     /// Parse an archive file. `kind` and `permalink` are required; the kind's
     /// companion key (`collection:` or `taxonomy:`) is required for that kind.
-    pub fn parse(id_path: PathBuf, source: &str) -> Result<Archive> {
+    pub fn parse(id: PathBuf, source: &str) -> Result<Archive> {
         let (data, body) = crate::frontmatter::parse(source)?;
 
         let permalink = data
@@ -106,7 +107,7 @@ impl Archive {
             .ok_or_else(|| {
                 anyhow!(
                     "archive `{}` missing required `permalink` field",
-                    id_path.display()
+                    id.display()
                 )
             })?
             .to_string();
@@ -127,26 +128,26 @@ impl Archive {
         let kind_str = data.get("kind").and_then(Value::as_str).ok_or_else(|| {
             anyhow!(
                 "archive `{}` missing required `kind` field (collection|taxonomy|doc)",
-                id_path.display()
+                id.display()
             )
         })?;
         let kind = match kind_str {
             "collection" => {
-                let collection = required_name(&data, "collection", &id_path)?;
+                let collection = required_name(&data, "collection", &id)?;
                 ArchiveKind::Collection { collection }
             }
             "taxonomy" => {
-                let taxonomy = required_name(&data, "taxonomy", &id_path)?;
+                let taxonomy = required_name(&data, "taxonomy", &id)?;
                 ArchiveKind::Taxonomy { taxonomy }
             }
             "doc" => {
-                let collection = required_name(&data, "collection", &id_path)?;
+                let collection = required_name(&data, "collection", &id)?;
                 ArchiveKind::Doc { collection }
             }
             other => {
                 return Err(anyhow!(
                     "archive `{}` has unknown kind `{}` (expected collection|taxonomy|doc)",
-                    id_path.display(),
+                    id.display(),
                     other
                 ));
             }
@@ -162,7 +163,7 @@ impl Archive {
             None => None,
             Some(v) => {
                 let m = v.as_mapping().ok_or_else(|| {
-                    anyhow!("archive `{}`: `query` must be a mapping", id_path.display())
+                    anyhow!("archive `{}`: `query` must be a mapping", id.display())
                 })?;
                 Some(Query::from_yaml_mapping(m)?)
             }
@@ -172,14 +173,14 @@ impl Archive {
                 return Err(anyhow!(
                     "archive `{}`: `per_page` is not valid on `kind: doc`, which emits \
                      one page per doc",
-                    id_path.display()
+                    id.display()
                 ));
             }
             if query.is_some() {
                 return Err(anyhow!(
                     "archive `{}`: `query` is not valid on `kind: doc`; define the \
                      filtered collection in config.yaml instead",
-                    id_path.display()
+                    id.display()
                 ));
             }
         }
@@ -187,12 +188,12 @@ impl Archive {
             return Err(anyhow!(
                 "archive `{}`: `query` is only valid on `kind: taxonomy`; for a \
                  collection archive, define the filtered collection in config.yaml instead",
-                id_path.display()
+                id.display()
             ));
         }
 
         Ok(Archive {
-            id_path,
+            id,
             kind,
             per_page,
             limit,
@@ -205,14 +206,14 @@ impl Archive {
     }
 }
 
-fn required_name(data: &Mapping, key: &str, id_path: &std::path::Path) -> Result<String> {
+fn required_name(data: &Mapping, key: &str, id: &std::path::Path) -> Result<String> {
     data.get(key)
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| {
             anyhow!(
                 "archive `{}` of this kind requires a `{}` field naming the {}",
-                id_path.display(),
+                id.display(),
                 key,
                 key
             )
@@ -233,32 +234,32 @@ pub fn run(
     classification: &Arc<DocIndex>,
 ) -> Result<Vec<Doc>> {
     // Walk the archive roots in overlay order (theme then site), deduped per
-    // `id_path` so a site archive replaces a theme archive of the same name — the
+    // `id` so a site archive replaces a theme archive of the same name — the
     // same per-path override the templates and static layers give. Dotfiles are
-    // skipped; `id_path` is the path relative to its root.
+    // skipped; `id` is the path relative to its root.
     let mut archives: Vec<Archive> = Vec::new();
-    for (id_path, path) in config::overlay_files(&config.archive_roots(), |p| !is_dotfile(p))? {
+    for (id, path) in config::overlay_files(&config.archive_roots(), |p| !is_dotfile(p))? {
         let source =
             fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        let a = Archive::parse(id_path, &source)
+        let a = Archive::parse(id, &source)
             .with_context(|| format!("parsing archive {}", path.display()))?;
         archives.push(a);
     }
 
     // Inject the built-in sitemap/feed archives (config-driven) as a lowest
     // overlay layer: each is added only when no disk archive already owns its
-    // `id_path`, so a theme/site `archives/sitemap.xml` or `archives/feed/<name>.xml`
+    // `id`, so a theme/site `archives/sitemap.xml` or `archives/feed/<name>.xml`
     // transparently overrides it. A disabled `sitemap`/empty `feed` injects nothing.
     if let Sitemap::Collection(collection) = &config.sitemap {
-        let id_path = PathBuf::from("sitemap.xml");
-        if !archives.iter().any(|a| a.id_path == id_path) {
+        let id = PathBuf::from("sitemap.xml");
+        if !archives.iter().any(|a| a.id == id) {
             archives.push(builtin::sitemap_archive(collection));
         }
     }
     if let Feed::Collections(collections) = &config.feed {
         for collection in collections {
-            let id_path = PathBuf::from(format!("feed/{collection}.xml"));
-            if !archives.iter().any(|a| a.id_path == id_path) {
+            let id = PathBuf::from(format!("feed/{collection}.xml"));
+            if !archives.iter().any(|a| a.id == id) {
                 archives.push(builtin::feed_archive(collection));
             }
         }
@@ -319,7 +320,7 @@ fn produce(
                 // Apply the archive's late-binding query (path glob + omit, then
                 // order/sort) to this term's docs. A term emptied by the filter
                 // (e.g. a tag that only appears outside the query's path) emits no
-                // page. Without a query, items keep the index's id_path order.
+                // page. Without a query, items keep the index's id order.
                 if let Some(query) = &archive.query {
                     items = query.evaluate(items.iter()).into_iter().cloned().collect();
                     if items.is_empty() {
@@ -382,7 +383,7 @@ fn paginate(
         let pattern = permalink::paginate_pattern(&archive.permalink, page);
         permalink::to_url(&permalink::expand(
             &pattern,
-            &archive.id_path,
+            &archive.id,
             &epoch(),
             term_slug.as_deref(),
         ))
@@ -396,8 +397,7 @@ fn paginate(
         let page_items: Vec<Doc> = items[start..end].to_vec();
 
         let pattern = permalink::paginate_pattern(&archive.permalink, page);
-        let output_path =
-            permalink::expand(&pattern, &archive.id_path, &epoch(), term_slug.as_deref());
+        let output_path = permalink::expand(&pattern, &archive.id, &epoch(), term_slug.as_deref());
         let prev_url = (page > 1).then(|| url_for(page - 1));
         let next_url = (page < total_pages).then(|| url_for(page + 1));
 
@@ -442,7 +442,7 @@ fn per_doc(
         .iter()
         .map(|source| {
             let output_path =
-                permalink::expand(&archive.permalink, &source.id_path, &source.date, None);
+                permalink::expand(&archive.permalink, source.id.path(), &source.date, None);
             let mut data = archive.data.clone();
             data.insert(
                 Value::String("source".into()),
@@ -460,7 +460,7 @@ fn per_doc(
 /// frontmatter plus the injected context (`pagination`, `term`, `source`).
 fn view_page(archive: &Archive, output_path: PathBuf, data: Mapping) -> Doc {
     Doc {
-        id_path: output_path.clone(),
+        id: Id::archive(output_path.clone()),
         output_path,
         template: archive.template.clone(),
         content: archive.body.clone(),
@@ -478,7 +478,9 @@ fn epoch() -> DateTime<Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
     use crate::test_util::tempdir;
+    use std::path::PathBuf;
 
     #[test]
     fn parse_collection_archive() {
@@ -638,15 +640,15 @@ mod tests {
     }
 
     /// A doc tagged with a single `tags` term, for taxonomy-archive tests.
-    fn tagged_doc(id_path: &str, term: &str) -> Doc {
+    fn tagged_doc(id: &str, term: &str) -> Doc {
         use std::collections::BTreeMap as Map;
         let mut terms: Map<String, Map<String, String>> = Map::new();
         let mut bucket = Map::new();
         bucket.insert(term.to_string(), term.to_string());
         terms.insert("tags".to_string(), bucket);
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             terms,
             ..Default::default()
         }
@@ -662,12 +664,12 @@ mod tests {
         idx.insert(tagged_doc("notes/c.md", "notesonly"));
         idx.define_taxonomies(&["tags".to_string()]);
 
-        // Archive scoped to posts/**; body lists each page's item id_paths.
+        // Archive scoped to posts/**; body lists each page's item ids.
         write_archive(
             &base,
             "site",
             "tags.html",
-            "---\nkind: taxonomy\ntaxonomy: tags\npermalink: /posts/tags/:term/\nquery:\n  path: \"posts/**\"\n---\n{% for d in pagination.items %}{{ d.id_path }};{% endfor %}",
+            "---\nkind: taxonomy\ntaxonomy: tags\npermalink: /posts/tags/:term/\nquery:\n  path: \"posts/**\"\n---\n{% for d in pagination.items %}{{ d.id }};{% endfor %}",
         );
         let config = Config {
             archives_dir: base.join("site").join("archives"),
@@ -687,15 +689,15 @@ mod tests {
             .collect();
         assert_eq!(outputs, vec!["posts/tags/shared/index.html".to_string()]);
         // That page lists only the posts/ doc, not the notes/ one.
-        assert_eq!(pages[0].content.trim(), "posts/a.md;");
+        assert_eq!(pages[0].content.trim(), "content:posts/a.md;");
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// A minimal source doc at `id_path`, output to `<stem>.html`.
-    fn source_doc(id_path: &str) -> Doc {
+    /// A minimal source doc at `id`, output to `<stem>.html`.
+    fn source_doc(id: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             ..Default::default()
         }
     }
@@ -745,7 +747,7 @@ mod tests {
     fn disk_sitemap_overrides_builtin() {
         let base = tempdir("builtin-override");
         // A site archive named sitemap.xml (its own permalink) shadows the
-        // built-in: same `id_path`, so no built-in sitemap is injected.
+        // built-in: same `id`, so no built-in sitemap is injected.
         write_archive(
             &base,
             "site",

@@ -3,8 +3,6 @@
 //! because it reads the inverted taxonomy and link indices; this module owns the
 //! `Related` options struct and the `idf` seam that shapes scoring.
 
-use std::path::PathBuf;
-
 /// The reserved namespace name for the link graph. As a `related` weight key it
 /// scores by the **whole, undirected wikilink graph** — not just backlinks. Two
 /// pages are linked-related if any of these hold (the relation is symmetric: if
@@ -30,7 +28,7 @@ pub struct Related {
     pub weights: Vec<(String, f64)>,
     /// Docs to exclude from the result (besides the query doc itself, which is
     /// always excluded). Applied before `limit`.
-    pub omit: Vec<PathBuf>,
+    pub omit: Vec<crate::id::Id>,
     pub limit: Option<usize>,
 }
 

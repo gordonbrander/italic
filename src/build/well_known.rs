@@ -37,7 +37,8 @@ fn proof(did: &str, site_url: &str) -> Vec<Output> {
     vec![Output {
         output_path: PathBuf::from(OUTPUT_PATH),
         content: format!("{}\n", document::publication_uri(did, site_url)),
-        id_path: PathBuf::from(OUTPUT_PATH),
+        // A built-in generated file, not a doc; the id is provenance only.
+        id: crate::id::Id::archive(OUTPUT_PATH),
     }]
 }
 

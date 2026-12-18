@@ -45,14 +45,14 @@ Use the `related` filter in a layout:
 ```jinja
 <h2>Related</h2>
 <ul>
-{% for doc in page.id_path | related(limit=5) %}
-  <li><a href="{{ doc.id_path | link }}">{{ doc.title }}</a></li>
+{% for doc in page.id | related(limit=5) %}
+  <li><a href="{{ doc.id | link }}">{{ doc.title }}</a></li>
 {% endfor %}
 </ul>
 ```
 
 Results are ranked best-match first; a page is never related to itself; ties
-break by date (newest first) then `id_path`. `limit` and `omit` are per-call
+break by date (newest first) then `id`. `limit` and `omit` are per-call
 filter arguments — see the
 [template reference](doc-list-filters.md#related--pages-related-to-this-page).
 

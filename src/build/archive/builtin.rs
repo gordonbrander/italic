@@ -1,7 +1,7 @@
 //! Built-in archives italic injects when a site/theme hasn't supplied its own.
 //! These back the `sitemap`/`feed` config keys (see [`crate::config::Sitemap`] /
 //! [`crate::config::Feed`]): the archive phase ([`super::run`]) adds a built-in
-//! only when no disk archive already owns its `id_path`, so they act as a lowest
+//! only when no disk archive already owns its `id`, so they act as a lowest
 //! overlay layer that a `archives/sitemap.xml` or `archives/feed/<name>.xml`
 //! transparently overrides.
 //!
@@ -21,7 +21,7 @@ const DEFAULT_FEED_LIMIT: usize = 25;
 /// `sitemap.xml` body: a `<urlset>` over every page in the covered collection.
 const SITEMAP_BODY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-{% for doc in pagination.items %}  <url><loc>{{ doc.id_path | permalink }}</loc><lastmod>{{ doc.updated | date(format="%Y-%m-%d") }}</lastmod></url>
+{% for doc in pagination.items %}  <url><loc>{{ doc.id | permalink }}</loc><lastmod>{{ doc.updated | date(format="%Y-%m-%d") }}</lastmod></url>
 {% endfor %}</urlset>
 "#;
 
@@ -36,8 +36,8 @@ const FEED_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   <description>{{ site.description | default(value="") }}</description>
 {% for post in pagination.items %}  <item>
     <title>{{ post.title }}</title>
-    <link>{{ post.id_path | permalink }}</link>
-    <guid>{{ post.id_path | permalink }}</guid>
+    <link>{{ post.id | permalink }}</link>
+    <guid>{{ post.id | permalink }}</guid>
     <pubDate>{{ post.date | date(format="%a, %d %b %Y %H:%M:%S +0000") }}</pubDate>
     <description>{{ post.summary | escape_html }}</description>
     <content:encoded><![CDATA[{{ post.content | replace(from="]]>", to="]]]]><![CDATA[>") }}]]></content:encoded>
@@ -49,7 +49,7 @@ const FEED_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 /// Built-in `sitemap.xml` archive over `collection`, output at `/sitemap.xml`.
 pub fn sitemap_archive(collection: &str) -> Archive {
     Archive {
-        id_path: PathBuf::from("sitemap.xml"),
+        id: PathBuf::from("sitemap.xml"),
         kind: ArchiveKind::Collection {
             collection: collection.to_string(),
         },
@@ -66,7 +66,7 @@ pub fn sitemap_archive(collection: &str) -> Archive {
 /// Built-in feed archive over `collection`, output at `/feed/<collection>.xml`.
 pub fn feed_archive(collection: &str) -> Archive {
     Archive {
-        id_path: PathBuf::from(format!("feed/{collection}.xml")),
+        id: PathBuf::from(format!("feed/{collection}.xml")),
         kind: ArchiveKind::Collection {
             collection: collection.to_string(),
         },

@@ -43,17 +43,19 @@ post exists does nothing. Created posts are recorded in `.italic/bsky.yaml`, a
 human-readable file mapping each doc to its post:
 
 ```yaml
-version: 1
+version: 2
 posts:
-  posts/composting.md:
+  content:posts/composting.md:
     uri: at://did:plc:abc123/app.bsky.feed.post/3lwabc22xyz
     cid: bafyreib2…
     createdAt: 2026-07-20T18:04:11.000Z
 ```
 
 **Commit this file** — it is what prevents duplicate posts. If you rename a
-doc, move its entry to the new id_path, or the renamed doc will look new and
-get a second post. `italic atproto status` reports docs whose post is still
+doc, move its entry to the new id, or the renamed doc will look new and
+get a second post. Keys are doc [ids](content-model.md#id-a-documents-identity);
+an older version-1 file (bare-path keys) is upgraded automatically the next
+time it is saved. `italic atproto status` reports docs whose post is still
 pending (`POST PENDING`) and state entries whose doc has gone away (`STALE`).
 
 ## Replies as comments

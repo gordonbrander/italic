@@ -1,9 +1,9 @@
 use crate::doc::Doc;
+use crate::id::{Id, Scheme, split_scheme};
 use anyhow::{Result, anyhow};
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use serde_yaml_ng::Mapping;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrderKey {
@@ -20,15 +20,22 @@ pub enum SortDir {
 
 #[derive(Debug, Clone)]
 pub struct Query {
+    /// The id scheme a query selects. A `path` glob may name it with a prefix
+    /// (`archive:**/*.json`); a bare glob — or no glob — means `content`, so a
+    /// query matches exactly one scheme and listings are authored-only unless
+    /// they ask for archive pages.
+    pub scheme: Scheme,
+    /// Glob over the id's path part (the scheme prefix is split off first).
     pub path: Option<Glob>,
     pub order_by: OrderKey,
     pub sort: SortDir,
-    pub omit: Vec<PathBuf>,
+    pub omit: Vec<Id>,
 }
 
 impl Default for Query {
     fn default() -> Self {
         Self {
+            scheme: Scheme::Content,
             path: None,
             order_by: OrderKey::Date,
             sort: SortDir::Desc,
@@ -79,10 +86,12 @@ impl Query {
             let s = v
                 .as_str()
                 .ok_or_else(|| anyhow!("query: `path` must be a string"))?;
-            let glob = GlobBuilder::new(s)
+            let (scheme, pattern) = split_scheme(s).map_err(|e| anyhow!("query: {e}"))?;
+            let glob = GlobBuilder::new(pattern)
                 .literal_separator(true)
                 .build()
                 .map_err(|e| anyhow!("query: invalid glob `{}`: {}", s, e))?;
+            q.scheme = scheme;
             q.path = Some(glob);
         }
 
@@ -126,9 +135,10 @@ impl Query {
             q.omit = seq
                 .iter()
                 .map(|e| {
-                    e.as_str()
-                        .map(PathBuf::from)
-                        .ok_or_else(|| anyhow!("query: `omit` entries must be strings"))
+                    let s = e
+                        .as_str()
+                        .ok_or_else(|| anyhow!("query: `omit` entries must be strings"))?;
+                    Id::parse(s).map_err(|e| anyhow!("query: {e}"))
                 })
                 .collect::<Result<Vec<_>>>()?;
         }
@@ -146,17 +156,20 @@ impl Query {
     /// a render-time concern (the `collection()` filter / archive `limit:`).
     pub fn evaluate<'a>(&self, docs: impl IntoIterator<Item = &'a Doc>) -> Vec<&'a Doc> {
         let matcher: Option<GlobMatcher> = self.path.as_ref().map(Glob::compile_matcher);
-        let omit: HashSet<&Path> = self.omit.iter().map(PathBuf::as_path).collect();
+        let omit: HashSet<&Id> = self.omit.iter().collect();
 
         let mut results: Vec<&Doc> = docs
             .into_iter()
             .filter(|d| {
+                if d.id.scheme != self.scheme {
+                    return false;
+                }
                 if let Some(m) = &matcher
-                    && !m.is_match(&d.id_path)
+                    && !m.is_match(d.id.path())
                 {
                     return false;
                 }
-                if omit.contains(d.id_path.as_path()) {
+                if omit.contains(&d.id) {
                     return false;
                 }
                 true
@@ -173,11 +186,11 @@ impl Query {
                 SortDir::Asc => cmp,
                 SortDir::Desc => cmp.reverse(),
             };
-            // Stable tiebreak on `id_path` for a total order regardless of input
-            // order. `DocIndex` already yields docs sorted by `id_path`, but the
+            // Stable tiebreak on `id` for a total order regardless of input
+            // order. `DocIndex` already yields docs sorted by `id`, but the
             // generator path passes a `Vec` in filesystem-walk order, so without
             // this two docs with equal sort keys could swap between runs/machines.
-            cmp.then_with(|| a.id_path.cmp(&b.id_path))
+            cmp.then_with(|| a.id.cmp(&b.id))
         });
 
         results
@@ -187,8 +200,8 @@ impl Query {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
     use chrono::{DateTime, NaiveDate, Utc};
-    use std::path::PathBuf;
 
     fn at(date: &str) -> DateTime<Utc> {
         NaiveDate::parse_from_str(date, "%Y-%m-%d")
@@ -198,9 +211,9 @@ mod tests {
             .and_utc()
     }
 
-    fn doc(id_path: &str, title: &str, date: &str) -> Doc {
+    fn doc(id: &str, title: &str, date: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
+            id: Id::content(id),
             title: title.to_string(),
             date: at(date),
             updated: at(date),
@@ -210,6 +223,36 @@ mod tests {
 
     fn yaml_mapping(s: &str) -> Mapping {
         serde_yaml_ng::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn path_scheme_selects_which_docs_match() {
+        let mut generated = doc("x", "Gen", "2025-01-01");
+        generated.id = Id::archive("posts/a.json");
+        let docs = [doc("posts/a.md", "A", "2025-01-01"), generated];
+
+        // No path, or a bare glob: content only.
+        let all = Query::default().evaluate(&docs);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].title, "A");
+        let bare = Query::from_yaml_mapping(&yaml_mapping("path: \"posts/*\"\n")).unwrap();
+        assert_eq!(bare.evaluate(&docs)[0].title, "A");
+
+        // An `archive:` glob: archive pages only, matched on the path part.
+        let q =
+            Query::from_yaml_mapping(&yaml_mapping("path: \"archive:posts/*.json\"\n")).unwrap();
+        let hits = q.evaluate(&docs);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Gen");
+    }
+
+    #[test]
+    fn path_with_unknown_scheme_errors() {
+        let err = Query::from_yaml_mapping(&yaml_mapping("path: \"archives:*\"\n")).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown id scheme 'archives'"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -254,7 +297,10 @@ mod tests {
         let q = Query::from_yaml_mapping(&m).unwrap();
         assert_eq!(
             q.omit,
-            vec![PathBuf::from("posts/a.md"), PathBuf::from("posts/b.md")]
+            vec![
+                crate::id::Id::content("posts/a.md"),
+                crate::id::Id::content("posts/b.md")
+            ]
         );
     }
 

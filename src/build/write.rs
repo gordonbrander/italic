@@ -17,14 +17,14 @@ use std::path::PathBuf;
 /// point. Because the pipeline appends redirect stubs after all real pages, a
 /// redirect stub can never clobber a real page regardless of order.
 pub fn run(config: &Config, outputs: &[Output]) -> Result<()> {
-    let mut written: HashMap<&PathBuf, &PathBuf> = HashMap::new();
+    let mut written: HashMap<&PathBuf, &crate::id::Id> = HashMap::new();
     for output in outputs {
         if let Some(winner) = written.get(&output.output_path) {
             eprintln!(
                 "duplicate output path '{}' from {} — already written by {}; skipping",
                 output.output_path.display(),
-                output.id_path.display(),
-                winner.display(),
+                output.id,
+                winner,
             );
             continue;
         }
@@ -35,7 +35,7 @@ pub fn run(config: &Config, outputs: &[Output]) -> Result<()> {
         }
         fs::write(&out_path, &output.content)
             .with_context(|| format!("could not write {}", out_path.display()))?;
-        written.insert(&output.output_path, &output.id_path);
+        written.insert(&output.output_path, &output.id);
     }
     Ok(())
 }

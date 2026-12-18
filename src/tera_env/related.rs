@@ -4,23 +4,22 @@
 
 use crate::doc_index::DocIndex;
 use crate::related::Related;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tera::{Kwargs, State, Tera, TeraResult, Value};
 
 /// Register `related` as a Tera filter on `env`. Usage:
-/// `{% for doc in page.id_path | related(limit=5) %}`. The piped value is the
-/// query doc's `id_path`; returns the docs most related to it, ranked best
+/// `{% for doc in page.id | related(limit=5) %}`. The piped value is the
+/// query doc's `id`; returns the docs most related to it, ranked best
 /// first, using the configured per-namespace `weights`. `limit` and `omit` are
 /// per-call kwargs (not config). Template-env only — spec §11 forbids
 /// index-listing filters in the markup env. Reads the shared [`DocIndex`].
 pub fn register(env: &mut Tera, index: Arc<DocIndex>, config: Related) {
     env.register_filter(
         "related",
-        move |id_path: &str, kwargs: Kwargs, _: &State| -> TeraResult<Value> {
-            let target = Path::new(id_path);
+        move |id: &str, kwargs: Kwargs, _: &State| -> TeraResult<Value> {
+            let target = super::parse_id(id)?;
             let opts = from_kwargs(&config, &kwargs)?;
-            let results = index.related(target, &opts);
+            let results = index.related(&target, &opts);
             Value::try_from_serializable(&results)
         },
     );
@@ -36,7 +35,7 @@ fn from_kwargs(config: &Related, kwargs: &Kwargs) -> TeraResult<Related> {
     }
 
     if let Some(omit) = kwargs.get::<Vec<String>>("omit")? {
-        opts.omit = omit.into_iter().map(PathBuf::from).collect();
+        opts.omit = super::parse_ids(omit)?;
     }
 
     Ok(opts)
@@ -86,7 +85,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             opts.omit,
-            vec![PathBuf::from("a.md"), PathBuf::from("b.md")]
+            vec![
+                crate::id::Id::content("a.md"),
+                crate::id::Id::content("b.md")
+            ]
         );
     }
 

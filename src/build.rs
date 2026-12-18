@@ -50,18 +50,19 @@ pub mod write;
 
 use crate::config::Config;
 use crate::doc_index::DocIndex;
+use crate::id::Id;
 use crate::site_data::SiteData;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// One file to write: its `output_path` (relative to `output_dir`), the rendered
-/// `content`, and the `id_path` of the doc it came from. The provenance lets
+/// `content`, and the `id` of the doc it came from. The provenance lets
 /// [`write::run`] name the culprit when two outputs collide on one path.
 pub struct Output {
     pub output_path: PathBuf,
     pub content: String,
-    pub id_path: PathBuf,
+    pub id: Id,
 }
 
 /// Run the pipeline up to the freeze point: load config + site data, read

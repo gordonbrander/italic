@@ -9,12 +9,11 @@
 //! `limit` is a render-only cap (a collection has no definition-time count — that
 //! is deliberately the filter's job). This is what lets a page exclude itself
 //! from a collection it belongs to, e.g.
-//! `collection(name="posts", omit=[page.id_path], limit=5)`. Omit is applied
+//! `collection(name="posts", omit=[page.id], limit=5)`. Omit is applied
 //! before limit.
 
 use crate::doc_index::DocIndex;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tera::{Kwargs, State, Tera, TeraResult, Value};
 
@@ -25,17 +24,12 @@ pub fn register(env: &mut Tera, index: Arc<DocIndex>) {
             // A missing or non-string `name` is an author error (unlike an
             // unknown-but-well-formed name, which simply yields nothing).
             let name = kwargs.must_get::<&str>("name")?;
-            let omit: Vec<PathBuf> = kwargs
-                .get::<Vec<String>>("omit")?
-                .unwrap_or_default()
-                .into_iter()
-                .map(PathBuf::from)
-                .collect();
+            let omit = super::parse_ids(kwargs.get::<Vec<String>>("omit")?.unwrap_or_default())?;
             let limit = kwargs.get::<usize>("limit")?;
-            let omit: HashSet<&Path> = omit.iter().map(PathBuf::as_path).collect();
+            let omit: HashSet<&crate::id::Id> = omit.iter().collect();
             let docs: Vec<&crate::doc::Doc> = index
                 .get_collection(name)
-                .filter(|d| !omit.contains(d.id_path.as_path()))
+                .filter(|d| !omit.contains(&d.id))
                 .take(limit.unwrap_or(usize::MAX))
                 .collect();
             Value::try_from_serializable(&docs)

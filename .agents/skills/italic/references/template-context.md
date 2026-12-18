@@ -32,7 +32,7 @@ Tera runs twice per build ([why](build-pipeline.md#consequences-worth-knowing)):
 | Phase | Names |
 |-------|-------|
 | Template only | `collection()`, `all()`, `taxonomy()`, `doc()` · `backlinks`, `related` · [metadata filters](metadata.md) |
-| Both phases | `dir()` · `entries`, `dirtree`, `filter_in_dir`, `filter_by_id_path`, `omit_docs` · text filters · URL filters |
+| Both phases | `dir()` · `entries`, `dirtree`, `filter_in_dir`, `filter_by_id`, `omit_docs` · text filters · URL filters |
 
 ## Variables
 
@@ -48,7 +48,7 @@ What is in scope depends on what is rendering:
 | `source` | — | — | — | ✓ the doc this page is generated from (same shape as a document's `page`) |
 
 † An archive page's `page` is synthesized: `title` and `summary` are `""`,
-`date`/`updated` are the Unix epoch (don't render them), `id_path` equals the
+`date`/`updated` are the Unix epoch (don't render them), `id` equals the
 output path, and `page.data` holds the **archive's own frontmatter** (plus
 injected `pagination`/`term`/`source`). Docs returned by `collection()`, `all()`,
 `backlinks`, `related`, and `pagination.items` have the same shape as a
@@ -62,12 +62,12 @@ document's `page`.
 | `page.summary` | Summary from frontmatter (`""` if unset). |
 | `page.content` | The rendered body (template phase). Pipe through `safe`. |
 | `page.date`, `page.updated` | Dates (frontmatter, falling back to file times). |
-| `page.id_path` | The document's source path — its canonical identity, used by `doc()`, `omit=`, and the URL filters. |
+| `page.id` | The document's source path — its canonical identity, used by `doc()`, `omit=`, and the URL filters. |
 | `page.output_path` | Where the doc renders, relative to `output_dir` (after `permalink:` expansion). |
 | `page.template` | The doc's `template:` frontmatter (unset when none). |
 | `page.draft` | The doc's own `draft:` flag (drafts only appear at all under `serve`/`watch`/`--drafts`). |
 | `page.terms` | Map of taxonomy → term slug → display text, e.g. `page.terms.tags`. |
-| `page.links` | `id_path`s this doc's wikilinks resolve to (the outbound half of `backlinks`). |
+| `page.links` | `id`s this doc's wikilinks resolve to (the outbound half of `backlinks`). |
 | `page.redirect_from` | The doc's `redirect_from:` list. |
 | `page.data` | The full frontmatter map — any custom key, e.g. `page.data.blurb`. |
 

@@ -7,7 +7,7 @@
 //!
 //! ```html
 //! {% set siblings = collection(name="all")
-//!      | filter_in_dir(dir=dir(path=page.id_path), omit=[page.id_path]) %}
+//!      | filter_in_dir(dir=dir(path=page.id), omit=[page.id]) %}
 //! ```
 
 use tera::{Kwargs, State, Tera, TeraResult};
@@ -23,7 +23,7 @@ pub fn register(env: &mut Tera) {
 /// `"baz.png"` -> `""`. Trailing slashes are ignored.
 ///
 /// Splits on `/` rather than using `Path::parent()` so behavior stays in the
-/// URL/`id_path` layout and is identical across platforms (the same reasoning
+/// URL/`id` layout and is identical across platforms (the same reasoning
 /// `dirtree` documents for splitting output paths).
 pub(super) fn parent_dir(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
