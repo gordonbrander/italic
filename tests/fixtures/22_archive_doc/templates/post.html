@@ -1,4 +1,5 @@
 {% for alt in page.id | alternates %}<link rel="alternate" href="{{ alt.id | link }}">{% endfor %}
 {% for d in page.id | backlinks %}<backlink>{{ d.id }}</backlink>{% endfor %}
 {% for d in taxonomy(name="tags")["alpha"] %}<alpha>{{ d.id }}</alpha>{% endfor %}
+{% set json = doc(id="archive:posts/first-note.json") %}<script type="application/json">{{ json.content | safe }}</script>
 {{ page.content | safe }}

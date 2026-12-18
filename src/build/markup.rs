@@ -8,7 +8,7 @@ use crate::doc::{Doc, DocKind, DocMeta};
 use crate::doc_index::DocIndex;
 use crate::html as html_utils;
 use crate::site_data::SiteData;
-use crate::tera_env::{MarkupEnv, build_markup_env};
+use crate::tera_env::{MarkupEnv, build_markup_tera};
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -110,7 +110,11 @@ pub fn run(config: &Config, site_data: &SiteData, index: &mut DocIndex) -> Resul
     // `template`, so the type system enforces that the markup phase can't
     // read another doc's body or stale markup-phase state.
     let snapshot: Arc<Vec<DocMeta>> = Arc::new(index.to_doc_metas());
-    let mut env = build_markup_env(config, snapshot.clone())?;
+    let mut env = MarkupEnv::new(
+        config,
+        build_markup_tera(config, snapshot.clone())?,
+        &snapshot,
+    );
     // Fill the co-located-media lookup before rendering.
     env.asset_index = media::AssetIndex::build(index.assets());
     // Each doc renders independently — it mutates only its own fields, while
@@ -144,7 +148,11 @@ mod tests {
 
     fn render_doc(doc: &mut Doc) {
         let snapshot: Arc<Vec<DocMeta>> = Arc::new(Vec::new());
-        let env = build_markup_env(&cfg(), snapshot).unwrap();
+        let env = MarkupEnv::new(
+            &cfg(),
+            build_markup_tera(&cfg(), snapshot.clone()).unwrap(),
+            &snapshot,
+        );
         render(&env, &site_data(), doc).unwrap();
     }
 

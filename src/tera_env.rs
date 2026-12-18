@@ -7,7 +7,8 @@
 //! (`collection`, `taxonomy`, `backlinks`, …) with call-time errors because the
 //! index is not yet meaningful at body-render time. URL filters and text
 //! filters ship on both envs — they are 1:1 lookups or string composition, not
-//! listings.
+//! listings. Archive bodies render after markup, against a complete index, so
+//! `archive::run` pairs [`MarkupEnv`] with the template-phase Tera.
 
 mod all;
 mod alternates;
@@ -42,7 +43,7 @@ use tera::{Error, Kwargs, State, Tera, TeraResult, Value};
 /// Process-wide syntect adapter. Loading the default syntax + theme sets is
 /// non-trivial, so build it once and share it across every markup env (and
 /// across `watch`/`serve` rebuilds) rather than rebuilding per
-/// `build_markup_env` call.
+/// `MarkupEnv::new` call.
 static SYNTECT: LazyLock<Arc<SyntectAdapter>> =
     LazyLock::new(|| Arc::new(SyntectAdapterBuilder::new().theme("InspiredGitHub").build()));
 
@@ -97,16 +98,13 @@ fn markup_options() -> comrak::Options<'static> {
     options
 }
 
-/// Tera environment used by the markup phase. Intentionally restricted: the
+/// Tera used by the markup phase. Intentionally restricted: the
 /// index-listing filters/functions (`collection`, `backlinks`, …) are
 /// registered as erroring stubs here, because the index is not yet meaningful
 /// at body-render time (spec §11). Stubs (not omissions) because Tera 2
 /// validates every filter/function reference when templates are loaded — a
 /// template-phase `post.html` calling `collection()` must still *load* here.
-pub fn build_markup_env(config: &Config, docs: Arc<Vec<DocMeta>>) -> Result<MarkupEnv> {
-    // Build the stem index before `docs` is moved into the URL filters.
-    let stem_index = build_stem_index(&docs);
-    let options = markup_options();
+pub fn build_markup_tera(config: &Config, docs: Arc<Vec<DocMeta>>) -> Result<Tera> {
     // Tera 2 validates template references against the registered set at
     // `add_template_files` time, so register everything before loading.
     let mut tera = Tera::default();
@@ -116,26 +114,36 @@ pub fn build_markup_env(config: &Config, docs: Arc<Vec<DocMeta>>) -> Result<Mark
         config.site_url.clone(),
         config.base_path.clone(),
     );
-    register_shared(&mut tera, options.clone());
+    register_shared(&mut tera, markup_options());
     register_template_phase_stubs(&mut tera);
     load_templates(&mut tera, config)?;
-    Ok(MarkupEnv {
-        tera,
-        options,
-        syntect: SYNTECT.clone(),
-        stem_index,
-        asset_index: AssetIndex::default(),
-        base_path: config.base_path.clone(),
-        hashtags: config.hashtags,
-    })
+    Ok(tera)
+}
+
+impl MarkupEnv {
+    /// Pair `tera` with the Markdown-pass settings. The caller picks the Tera:
+    /// [`build_markup_tera`] for document bodies, [`build_template_tera`] for
+    /// archive bodies (which render after the index is complete). `docs` feeds
+    /// the wikilink stem index.
+    pub fn new(config: &Config, tera: Tera, docs: &[DocMeta]) -> Self {
+        MarkupEnv {
+            tera,
+            options: markup_options(),
+            syntect: SYNTECT.clone(),
+            stem_index: build_stem_index(docs),
+            asset_index: AssetIndex::default(),
+            base_path: config.base_path.clone(),
+            hashtags: config.hashtags,
+        }
+    }
 }
 
 /// Tera environment used by the template phase. The full function set lands
 /// here. `index` is a frozen [`DocIndex`] snapshot taken at the start of the
 /// template phase (with collections and taxonomies already defined) — every
 /// adapter shares the same `Arc`, so there is no per-function clone of the docs.
-pub fn build_template_env(config: &Config, index: Arc<DocIndex>) -> Result<Tera> {
-    // Register everything before loading templates (see `build_markup_env`).
+pub fn build_template_tera(config: &Config, index: Arc<DocIndex>) -> Result<Tera> {
+    // Register everything before loading templates (see `build_markup_tera`).
     let mut env = Tera::default();
     all::register(&mut env, index.clone());
     collection::register(&mut env, index.clone());
@@ -358,45 +366,38 @@ mod tests {
     #[test]
     fn markup_env_does_not_register_collection() {
         // Guards spec §11: `collection` must never be callable from the markup env.
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
         assert!(
-            env.tera
-                .render_str("{{ collection(name=\"posts\") }}", &ctx, false)
+            env.render_str("{{ collection(name=\"posts\") }}", &ctx, false)
                 .is_err()
         );
     }
 
     #[test]
     fn markup_env_does_not_register_taxonomy() {
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
         assert!(
-            env.tera
-                .render_str("{{ taxonomy(name=\"tags\") }}", &ctx, false)
+            env.render_str("{{ taxonomy(name=\"tags\") }}", &ctx, false)
                 .is_err()
         );
     }
 
     #[test]
     fn markup_env_does_not_register_backlinks() {
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
-        assert!(
-            env.tera
-                .render_str("{{ backlinks() }}", &ctx, false)
-                .is_err()
-        );
+        assert!(env.render_str("{{ backlinks() }}", &ctx, false).is_err());
     }
 
     #[test]
     fn markup_env_does_not_register_backlinks_as_filter() {
         // Spec §11: even the filter form must fail on the markup env.
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
         assert!(
-            env.tera
-                .render_str("{{ 'a.md' | backlinks }}", &ctx, false)
+            env.render_str("{{ 'a.md' | backlinks }}", &ctx, false)
                 .is_err()
         );
     }
@@ -405,23 +406,21 @@ mod tests {
     fn markup_env_does_not_register_metadata_filters() {
         // `<head>` metadata filters belong to the template phase only; the markup
         // (Markdown body) env must not expose them.
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
         assert!(
-            env.tera
-                .render_str("{{ page | metadata(site=site) }}", &ctx, false)
+            env.render_str("{{ page | metadata(site=site) }}", &ctx, false)
                 .is_err()
         );
         assert!(
-            env.tera
-                .render_str("{{ site | feed_links }}", &ctx, false)
+            env.render_str("{{ site | feed_links }}", &ctx, false)
                 .is_err()
         );
     }
 
     #[test]
     fn template_env_registers_metadata_filter() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let mut ctx = tera::Context::new();
         ctx.insert("site", &serde_json::json!({ "title": "S" }));
         // `feed_links` over no configured feeds renders empty without erroring.
@@ -435,13 +434,13 @@ mod tests {
     #[test]
     fn missing_templates_dir_is_not_an_error() {
         // Fixtures 01 and 02 have no templates/ dir; the env must still build.
-        assert!(build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).is_ok());
-        assert!(build_template_env(&cfg_without_templates(), empty_snapshot()).is_ok());
+        assert!(build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).is_ok());
+        assert!(build_template_tera(&cfg_without_templates(), empty_snapshot()).is_ok());
     }
 
     #[test]
     fn template_env_registers_collection() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         // Unknown/empty collection renders an empty list (no error).
         let out = env
             .render_str(
@@ -455,7 +454,7 @@ mod tests {
 
     #[test]
     fn template_env_registers_all() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         // No docs → empty list, no error.
         let out = env
             .render_str("{{ all() | length }}", &tera::Context::new(), false)
@@ -474,7 +473,7 @@ mod tests {
         idx.insert(one_doc_dated("posts/a.md", "2025-01-01")); // oldest
         idx.insert(one_doc_dated("pages/c.md", "2025-02-01"));
         idx.define_collection(crate::config::ALL, &Query::default());
-        let env = build_template_env(&cfg_without_templates(), Arc::new(idx)).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), Arc::new(idx)).unwrap();
         let out = env
             .render_str(
                 "{% for d in all() %}{{ d.id }} {% endfor %}",
@@ -491,14 +490,14 @@ mod tests {
     #[test]
     fn markup_env_does_not_register_all() {
         // `all` lists the index, which is not meaningful at body-render time (spec §11).
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
-        assert!(env.tera.render_str("{{ all() }}", &ctx, false).is_err());
+        assert!(env.render_str("{{ all() }}", &ctx, false).is_err());
     }
 
     #[test]
     fn template_env_registers_doc() {
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{% set d = doc(id=\"posts/hello.md\") %}{{ d.output_path }}",
@@ -512,7 +511,7 @@ mod tests {
     #[test]
     fn doc_unknown_id_renders_null_not_error() {
         // Unknown id yields `null`, so `{% if doc(...) %}` guards cleanly.
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{% set d = doc(id=\"missing.md\") %}{% if d %}yes{% else %}no{% endif %}",
@@ -525,7 +524,7 @@ mod tests {
 
     #[test]
     fn doc_missing_id_argument_is_an_error() {
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         assert!(
             env.render_str("{{ doc() }}", &tera::Context::new(), false)
                 .is_err()
@@ -535,18 +534,17 @@ mod tests {
     #[test]
     fn markup_env_does_not_register_doc() {
         // `doc` needs the full frozen index, which the markup env lacks (spec §11).
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
         assert!(
-            env.tera
-                .render_str("{{ doc(id=\"posts/hello.md\") }}", &ctx, false)
+            env.render_str("{{ doc(id=\"posts/hello.md\") }}", &ctx, false)
                 .is_err()
         );
     }
 
     #[test]
     fn template_env_registers_taxonomy() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         // Unknown taxonomy renders an empty map (no error).
         let out = env
             .render_str(
@@ -560,7 +558,7 @@ mod tests {
 
     #[test]
     fn template_env_registers_backlinks() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'missing.md' | backlinks | length }}",
@@ -573,7 +571,7 @@ mod tests {
 
     #[test]
     fn template_env_registers_alternates() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'missing.md' | alternates | length }}",
@@ -586,7 +584,7 @@ mod tests {
 
     #[test]
     fn template_env_registers_related() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         // Unknown doc relates to nothing — empty list, no error.
         let out = env
             .render_str(
@@ -601,11 +599,10 @@ mod tests {
     #[test]
     fn markup_env_does_not_register_related() {
         // Spec §11: index-listing filters must fail on the markup env.
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let ctx = tera::Context::new();
         assert!(
-            env.tera
-                .render_str("{{ 'a.md' | related }}", &ctx, false)
+            env.render_str("{{ 'a.md' | related }}", &ctx, false)
                 .is_err()
         );
     }
@@ -646,9 +643,8 @@ mod tests {
 
     #[test]
     fn markup_env_registers_permalink() {
-        let env = build_markup_env(&cfg_without_templates(), one_doc_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), one_doc_meta_snapshot()).unwrap();
         let out = env
-            .tera
             .render_str(
                 "{{ 'posts/hello.md' | permalink }}",
                 &tera::Context::new(),
@@ -660,7 +656,7 @@ mod tests {
 
     #[test]
     fn template_env_registers_permalink() {
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'posts/hello.md' | permalink }}",
@@ -673,8 +669,8 @@ mod tests {
 
     #[test]
     fn permalink_filter_errors_on_unknown_id() {
-        let env = build_markup_env(&cfg_without_templates(), one_doc_meta_snapshot()).unwrap();
-        let res = env.tera.render_str(
+        let env = build_markup_tera(&cfg_without_templates(), one_doc_meta_snapshot()).unwrap();
+        let res = env.render_str(
             "{{ 'missing.md' | permalink }}",
             &tera::Context::new(),
             false,
@@ -684,7 +680,7 @@ mod tests {
 
     #[test]
     fn permalink_with_site_url_and_base_path_is_absolute() {
-        let env = build_template_env(
+        let env = build_template_tera(
             &cfg_with_urls(Some("https://example.com"), "/blog"),
             one_doc_snapshot(),
         )
@@ -701,7 +697,7 @@ mod tests {
 
     #[test]
     fn permalink_without_site_url_falls_back_to_root_relative() {
-        let env = build_template_env(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'posts/hello.md' | permalink }}",
@@ -715,7 +711,7 @@ mod tests {
     #[test]
     fn permalink_no_config_preserves_root_relative_output() {
         // Phase 9 regression: no site_url, no base_path → identical to pre-12 behavior.
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'posts/hello.md' | permalink }}",
@@ -728,7 +724,7 @@ mod tests {
 
     #[test]
     fn link_filter_returns_root_relative_with_base_path() {
-        let env = build_template_env(
+        let env = build_template_tera(
             &cfg_with_urls(Some("https://example.com"), "/blog"),
             one_doc_snapshot(),
         )
@@ -746,7 +742,7 @@ mod tests {
 
     #[test]
     fn link_filter_errors_on_unknown_id() {
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         assert!(
             env.render_str("{{ 'missing.md' | link }}", &tera::Context::new(), false)
                 .is_err()
@@ -755,7 +751,7 @@ mod tests {
 
     #[test]
     fn relative_url_prepends_base_path() {
-        let env = build_template_env(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'css/site.css' | relative_url }}",
@@ -768,7 +764,7 @@ mod tests {
 
     #[test]
     fn relative_url_handles_leading_slash_in_input() {
-        let env = build_template_env(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ '/css/site.css' | relative_url }}",
@@ -781,7 +777,7 @@ mod tests {
 
     #[test]
     fn relative_url_with_empty_base_path() {
-        let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'css/site.css' | relative_url }}",
@@ -794,7 +790,7 @@ mod tests {
 
     #[test]
     fn absolute_url_prepends_site_url_and_base_path() {
-        let env = build_template_env(
+        let env = build_template_tera(
             &cfg_with_urls(Some("https://example.com"), "/blog"),
             one_doc_snapshot(),
         )
@@ -811,7 +807,7 @@ mod tests {
 
     #[test]
     fn absolute_url_falls_back_without_site_url() {
-        let env = build_template_env(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_with_urls(None, "/blog"), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'feed.xml' | absolute_url }}",
@@ -824,7 +820,7 @@ mod tests {
 
     #[test]
     fn markup_env_registers_all_four_url_filters() {
-        let env = build_markup_env(
+        let env = build_markup_tera(
             &cfg_with_urls(Some("https://example.com"), "/blog"),
             one_doc_meta_snapshot(),
         )
@@ -836,9 +832,7 @@ mod tests {
             "{{ 'css/x' | absolute_url }}",
         ] {
             assert!(
-                env.tera
-                    .render_str(body, &tera::Context::new(), false)
-                    .is_ok(),
+                env.render_str(body, &tera::Context::new(), false).is_ok(),
                 "markup env missing filter for body: {}",
                 body,
             );
@@ -886,9 +880,8 @@ mod tests {
         // Markdown body can call them with no import boilerplate (Phase 11).
         let tmp = TempTemplatesDir::new("components");
         tmp.write_template_file("components/youtube.html", YOUTUBE_COMPONENT);
-        let env = build_markup_env(&tmp.cfg(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&tmp.cfg(), empty_meta_snapshot()).unwrap();
         let out = env
-            .tera
             .render_str(
                 "{{<youtube.embed id=\"abc\" />}}",
                 &tera::Context::new(),
@@ -906,7 +899,7 @@ mod tests {
         // Same global registration on the template env.
         let tmp = TempTemplatesDir::new("template-components");
         tmp.write_template_file("components/youtube.html", YOUTUBE_COMPONENT);
-        let env = build_template_env(&tmp.cfg(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&tmp.cfg(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{<youtube.embed id=\"a\" />}}",
@@ -931,7 +924,7 @@ mod tests {
             "components/b.html",
             "{% component thing() %}B{% endcomponent thing %}",
         );
-        assert!(build_markup_env(&tmp.cfg(), empty_meta_snapshot()).is_err());
+        assert!(build_markup_tera(&tmp.cfg(), empty_meta_snapshot()).is_err());
     }
 
     /// RAII temp dir holding a `theme/` and `site/` next to each other, wired into
@@ -975,7 +968,7 @@ mod tests {
         // `.tera` is a generic escape hatch — e.g. templating a JSON feed.
         let o = TempOverlay::new("tera-ext");
         o.write_template("site", "feed.json.tera", "{\"title\": \"hi\"}");
-        let env = build_template_env(&o.cfg(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&o.cfg(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{% include \"feed.json.tera\" %}",
@@ -993,7 +986,7 @@ mod tests {
         let o = TempOverlay::new("json-txt");
         o.write_template("site", "feed.json", "{\"t\": \"{{ v }}\"}");
         o.write_template("site", "robots.txt", "Allow: {{ v }}");
-        let env = build_template_env(&o.cfg(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&o.cfg(), empty_snapshot()).unwrap();
         let mut ctx = tera::Context::new();
         ctx.insert("v", "a & b");
         assert_eq!(env.render("feed.json", &ctx).unwrap(), "{\"t\": \"a & b\"}");
@@ -1007,7 +1000,7 @@ mod tests {
         // must pass through verbatim rather than as HTML entities.
         let o = TempOverlay::new("tera-noescape");
         o.write_template("site", "data.tera", "{{ v }}");
-        let env = build_template_env(&o.cfg(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&o.cfg(), empty_snapshot()).unwrap();
         let mut ctx = tera::Context::new();
         ctx.insert("v", "a & b </x>");
         let out = env.render("data.tera", &ctx).unwrap();
@@ -1019,7 +1012,7 @@ mod tests {
         let o = TempOverlay::new("override");
         o.write_template("theme", "base.html", "THEME");
         o.write_template("site", "base.html", "SITE");
-        let env = build_template_env(&o.cfg(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&o.cfg(), empty_snapshot()).unwrap();
         let out = env
             .render_str("{% include \"base.html\" %}", &tera::Context::new(), false)
             .unwrap();
@@ -1042,7 +1035,7 @@ mod tests {
             "post.html",
             "{% extends \"base.html\" %}{% block body %}hi{% endblock %}",
         );
-        let env = build_template_env(&o.cfg(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&o.cfg(), empty_snapshot()).unwrap();
         let out = env.render("post.html", &tera::Context::new()).unwrap();
         // Theme's post.html rendered, wrapped by the site's overriding base.html.
         assert_eq!(out, "[SITE hi]");
@@ -1064,9 +1057,8 @@ mod tests {
             "components/note.html",
             "{% component note.show() %}SITE{% endcomponent note.show %}",
         );
-        let env = build_markup_env(&o.cfg(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&o.cfg(), empty_meta_snapshot()).unwrap();
         let out = env
-            .tera
             .render_str("{{<note.show />}}", &tera::Context::new(), false)
             .unwrap();
         assert_eq!(out, "SITE");
@@ -1074,9 +1066,8 @@ mod tests {
 
     #[test]
     fn truncate_words_filter_on_markup_env() {
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let out = env
-            .tera
             .render_str(
                 "{{ 'hello world foo bar baz' | truncate_words(length=15) }}",
                 &tera::Context::new(),
@@ -1088,7 +1079,7 @@ mod tests {
 
     #[test]
     fn truncate_words_filter_on_template_env() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ 'hello world foo bar baz' | truncate_words(length=15) }}",
@@ -1101,7 +1092,7 @@ mod tests {
 
     #[test]
     fn truncate_words_filter_default_length_is_250() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         // 100 chars — well under 250 — should pass through unchanged.
         let short = "a".repeat(100);
         let body = format!("{{{{ '{}' | truncate_words }}}}", short);
@@ -1111,7 +1102,7 @@ mod tests {
 
     #[test]
     fn truncate_words_composes_with_striptags() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{{ '<p>hello world foo bar baz</p>' | striptags | truncate_words(length=15) }}",
@@ -1133,7 +1124,7 @@ mod tests {
 
     #[test]
     fn entries_sorts_map_by_key_ascending_by_default() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{% for e in m | entries %}{{ e.key }}={{ e.value }} {% endfor %}",
@@ -1146,7 +1137,7 @@ mod tests {
 
     #[test]
     fn entries_desc_reverses_key_order() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str(
                 "{% for e in m | entries(sort=\"desc\") %}{{ e.key }} {% endfor %}",
@@ -1160,9 +1151,8 @@ mod tests {
     #[test]
     fn entries_is_registered_on_markup_env() {
         // Both envs get `entries` — it is pure data shaping, like the text filters.
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let out = env
-            .tera
             .render_str(
                 "{% for e in m | entries %}{{ e.key }} {% endfor %}",
                 &ctx_with_map(),
@@ -1174,7 +1164,7 @@ mod tests {
 
     #[test]
     fn entries_rejects_non_map_input() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert!(
             env.render_str("{{ [1, 2, 3] | entries }}", &tera::Context::new(), false)
                 .is_err()
@@ -1183,7 +1173,7 @@ mod tests {
 
     #[test]
     fn entries_rejects_unknown_sort_direction() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert!(
             env.render_str(
                 "{{ m | entries(sort=\"sideways\") }}",
@@ -1196,9 +1186,8 @@ mod tests {
 
     #[test]
     fn markdown_block_filter_on_markup_env() {
-        let env = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let env = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         let out = env
-            .tera
             .render_str(
                 "{% filter markdown %}# Hi{% endfilter %}",
                 &tera::Context::new(),
@@ -1210,7 +1199,7 @@ mod tests {
 
     #[test]
     fn markdown_pipe_filter_on_template_env() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         let out = env
             .render_str("{{ \"*hi*\" | markdown }}", &tera::Context::new(), false)
             .unwrap();
@@ -1222,14 +1211,13 @@ mod tests {
 
     #[test]
     fn markdown_filter_registered_on_both_envs() {
-        let markup = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let markup = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         assert!(
             markup
-                .tera
                 .render_str("{{ \"*x*\" | markdown }}", &tera::Context::new(), false)
                 .is_ok()
         );
-        let template = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let template = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert!(
             template
                 .render_str("{{ \"*x*\" | markdown }}", &tera::Context::new(), false)
@@ -1239,15 +1227,14 @@ mod tests {
 
     #[test]
     fn dir_function_registered_on_both_envs() {
-        let markup = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let markup = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         assert_eq!(
             markup
-                .tera
                 .render_str("{{ dir(path=\"a/b/c.md\") }}", &tera::Context::new(), false)
                 .unwrap(),
             "a/b"
         );
-        let template = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let template = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert_eq!(
             template
                 .render_str("{{ dir(path=\"a/b/c.md\") }}", &tera::Context::new(), false)
@@ -1260,15 +1247,14 @@ mod tests {
     fn filter_in_dir_registered_on_both_envs() {
         // Pure data shaping, so — like `dirtree` — it lands on both envs.
         let body = "{{ [] | filter_in_dir(dir=\"foo\") | length }}";
-        let markup = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let markup = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         assert_eq!(
             markup
-                .tera
                 .render_str(body, &tera::Context::new(), false)
                 .unwrap(),
             "0"
         );
-        let template = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let template = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert_eq!(
             template
                 .render_str(body, &tera::Context::new(), false)
@@ -1281,15 +1267,14 @@ mod tests {
     fn filter_by_id_registered_on_both_envs() {
         // Pure data shaping, so — like `filter_in_dir` — it lands on both envs.
         let body = "{{ [] | filter_by_id(path=\"posts/**\") | length }}";
-        let markup = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let markup = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         assert_eq!(
             markup
-                .tera
                 .render_str(body, &tera::Context::new(), false)
                 .unwrap(),
             "0"
         );
-        let template = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let template = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert_eq!(
             template
                 .render_str(body, &tera::Context::new(), false)
@@ -1301,15 +1286,14 @@ mod tests {
     #[test]
     fn omit_docs_registered_on_both_envs() {
         let body = "{{ [] | omit_docs(omit=[]) | length }}";
-        let markup = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
+        let markup = build_markup_tera(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         assert_eq!(
             markup
-                .tera
                 .render_str(body, &tera::Context::new(), false)
                 .unwrap(),
             "0"
         );
-        let template = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let template = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert_eq!(
             template
                 .render_str(body, &tera::Context::new(), false)
@@ -1320,7 +1304,7 @@ mod tests {
 
     #[test]
     fn markdown_filter_rejects_non_string_input() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert!(
             env.render_str("{{ 5 | markdown }}", &tera::Context::new(), false)
                 .is_err()
@@ -1329,7 +1313,7 @@ mod tests {
 
     #[test]
     fn calling_unknown_component_is_an_error() {
-        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let env = build_template_tera(&cfg_without_templates(), empty_snapshot()).unwrap();
         assert!(
             env.render_str("{{<nope.nothing />}}", &tera::Context::new(), false)
                 .is_err()

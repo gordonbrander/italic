@@ -3,7 +3,7 @@ use crate::config::Config;
 use crate::doc::Doc;
 use crate::doc_index::DocIndex;
 use crate::site_data::SiteData;
-use crate::tera_env::build_template_env;
+use crate::tera_env::build_template_tera;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use tera::Tera;
 /// first-writer-wins, an authored page beats an archive page on the same
 /// output path.
 pub fn run(config: &Config, site_data: &SiteData, index: &Arc<DocIndex>) -> Result<Vec<Output>> {
-    let env = build_template_env(config, index.clone())?;
+    let env = build_template_tera(config, index.clone())?;
 
     // `Tera::render` takes `&self`, so the env is shared across Rayon workers by
     // reference. Each doc renders independently into its own output.
