@@ -22,13 +22,13 @@ mod builtin;
 
 use crate::build::markup;
 use crate::config::{self, Config, Feed, Sitemap};
-use crate::doc::{Doc, DocMeta};
+use crate::doc::Doc;
 use crate::doc_index::DocIndex;
 use crate::id::Id;
 use crate::permalink;
 use crate::query::Query;
 use crate::site_data::SiteData;
-use crate::tera_env::{MarkupEnv, build_markup_env};
+use crate::tera_env::{MarkupEnv, build_template_tera};
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
@@ -272,15 +272,22 @@ pub fn run(
     }
 
     // Frozen `DocMeta` view of the source docs (post-markup) for wikilink
-    // resolution and URL filters inside archive bodies.
-    let snapshot: Arc<Vec<DocMeta>> = Arc::new(classification.to_doc_metas());
-    let markup_env = build_markup_env(config, snapshot)?;
+    // resolution inside archive bodies. The source index is complete by now,
+    // so bodies get the full template-phase function set (`doc`, `collection`,
+    // `backlinks`, …) over it instead of the markup env's stubs. Archive pages
+    // themselves aren't indexed until after this phase, so a body can't look
+    // up another archive's output.
+    let snapshot = classification.to_doc_metas();
+    let markup_env = MarkupEnv::new(
+        config,
+        build_template_tera(config, classification.clone())?,
+        &snapshot,
+    );
 
     // Archives are mutually independent (each reads only the frozen
     // classification, none reads another's output), so fan out across Rayon,
     // sharing one read-only `MarkupEnv` by reference. The emitted pages are
-    // returned for the template phase to render; they are never added to the
-    // index (generated pages are not classified).
+    // returned to `build::run`, which adds them to the index under `archive:`.
     let emitted: Vec<Doc> = archives
         .par_iter()
         .map(|archive| produce(&markup_env, site_data, classification, archive))
@@ -430,7 +437,7 @@ fn paginate(
 /// `kind: doc`: one view page per source doc. The permalink's `:slug`/`:yyyy`/
 /// `:mm`/`:dd` expand against the source doc. The page inherits the source's
 /// final `title`, `summary`, `date`, `updated` and `terms` (post-defaults,
-/// post-markup) and sets `canonical` to the source's id; templates reach the
+/// post-markup) and sets `canonical` to the source's id; bodies and templates reach the
 /// rest of the source with `doc(id=page.canonical)`.
 fn per_doc(
     env: &MarkupEnv,
@@ -773,6 +780,33 @@ mod tests {
             "{outputs:?}"
         );
         assert!(!outputs.contains(&"sitemap.xml".to_string()), "{outputs:?}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn doc_archive_body_can_call_template_functions() {
+        let base = tempdir("doc-body-fns");
+        // `doc()` is stubbed in content bodies; archive bodies get the real one.
+        write_archive(
+            &base,
+            "site",
+            "note.txt",
+            "---\nkind: doc\ncollection: all\npermalink: /:slug.txt\n---\n{% set d = doc(id=page.canonical) %}{{ d.content }}",
+        );
+        let mut idx = DocIndex::new();
+        let mut a = source_doc("posts/a.md");
+        a.content = "<p>A</p>".to_string();
+        idx.insert(a);
+        idx.define_collection(config::ALL, &Query::default());
+        let config = Config {
+            archives_dir: base.join("site").join("archives"),
+            templates_dir: base.join("none"),
+            sitemap: Sitemap::Disabled,
+            feed: Feed::Collections(Vec::new()),
+            ..Config::default()
+        };
+        let pages = run(&config, &empty_site_data(), &Arc::new(idx)).unwrap();
+        assert_eq!(pages[0].content, "<p>A</p>");
         let _ = fs::remove_dir_all(&base);
     }
 

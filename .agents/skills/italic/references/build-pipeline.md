@@ -28,7 +28,9 @@ index the previous stage left behind. Knowing the order explains most
 6. **Archives** *(parallel)* — templates in `archives/` run over the frozen
    index, emitting view pages (paginated listings, feeds, sitemaps). Archives
    read only the classification of source content, never each other's output,
-   so they are order-independent and run in parallel.
+   so they are order-independent and run in parallel. Unlike document bodies,
+   archive bodies get the full template-phase function set (`doc()`,
+   `collection()`, `backlinks`, …) over that frozen index.
 7. **Template** *(parallel)* — every source document and archive page is
    wrapped in its layout, producing the final output.
 8. **Redirect** *(parallel)* — for every `redirect_from:` entry on a doc, emit

@@ -2,6 +2,6 @@
 kind: doc
 collection: posts
 permalink: /posts/:slug.json
-template: note.json
 label: note-json
 ---
+{% set source = doc(id=page.canonical) %}{"label": {{ page.data.label | json_encode() }}, "title": {{ page.title | json_encode() }}, "canonical": {{ page.canonical | json_encode() }}, "url": {{ page.canonical | permalink | json_encode() }}, "out": {{ page.output_path | json_encode() }}, "tags": {{ page.terms.tags | json_encode() }}, "backlinks": [{% for b in page.canonical | backlinks %}{{ b.title | json_encode() }}{% endfor %}], "html": {{ source.content | json_encode() }}}

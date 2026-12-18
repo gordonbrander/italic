@@ -60,12 +60,7 @@ copies the doc's `title`, `summary`, `date`, `updated` and `terms`, and sets
 kind: doc
 collection: notes
 permalink: /notes/:slug.json
-template: note.json
 ---
-```
-
-```text
-{# templates/note.json #}
 {% set note = doc(id=page.canonical) %}
 {
   "title": {{ page.title | json_encode() }},
@@ -77,9 +72,19 @@ template: note.json
 `page` is the page being emitted: `page.output_path` is the JSON file,
 `page.id` is `archive:notes/<slug>.json`, and `page.data` holds the archive's
 frontmatter. Reach the rest of the source doc (its rendered `content`, its
-`page.data`) with `doc(id=page.canonical)` — a template-phase function, so do
-it in the `template:`, not the archive body. `page.canonical | permalink` works
-in both.
+`page.data`) with `doc(id=page.canonical)`.
+
+Because the JSON is the archive body, it is also the archive page's `content`,
+so any layout can embed it — e.g. an index of every note's JSON:
+
+```jinja
+{% set n = doc(id="archive:notes/hello.json") %}
+<script type="application/json">{{ n.content | safe }}</script>
+```
+
+(Or loop over a collection with `path: "archive:notes/*.json"`. A note body
+containing `</script>` would end the tag early: escape it with
+`| replace(from="</", to="<\\/")`.)
 
 Going the other way, the source doc's layout can link its alternates with the
 [`alternates`](doc-list-filters.md#alternates--other-renderings-of-this-page)
@@ -95,10 +100,11 @@ filter:
 and `query:` are errors here: there is nothing to paginate, and filtering
 belongs in the collection's own definition in `config.yaml`.
 
-`doc()` and listing filters such as `backlinks` and `related` only work in
-templates, not in an archive body (which renders in the
-[markup phase](build-pipeline.md)), so put anything that uses them in the
-`template:`.
+Archive bodies render after the index is complete, so `doc()`, `collection()`,
+`taxonomy()`, `backlinks`, `related` and `alternates` all work in them, as in
+templates. They see only source documents, though: archive pages join the
+index after every archive has run, so a body can't read another archive's
+output (`doc(id="archive:…")` fails there — use it in a layout).
 
 ## Scoping a taxonomy archive with `query:`
 

@@ -24,7 +24,8 @@ Tera runs twice per build ([why](build-pipeline.md#consequences-worth-knowing)):
 
 - **Markup phase** — each document's body renders as a Tera template *before*
   Markdown rendering. The page index doesn't exist yet, so index functions
-  and graph filters error here:
+  and graph filters error here (archive bodies are the exception: they render
+  after the index is complete and get everything):
   `` `<name>` is not available in the markup phase (Markdown bodies); use it in a template ``
 - **Template phase** — layouts in `templates/` render each document and
   archive page. Everything is available.
