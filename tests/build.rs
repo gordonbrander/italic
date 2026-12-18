@@ -242,6 +242,11 @@ fn archive_doc() {
 }
 
 #[test]
+fn archive_index() {
+    run_build("23_archive_index");
+}
+
+#[test]
 fn wikilinks() {
     run_build("09_wikilinks");
 }

@@ -180,8 +180,16 @@ one directory per term, and `<collection>.xml` respectively.
 ## How archives fit the pipeline
 
 Archives read only the classification of source content — never each other's
-output — so they are order-independent and run in parallel. An archive page is
-never itself classified into collections, taxonomies, or backlinks. See
+output — so they are order-independent and run in parallel.
+
+Once every archive has run, its pages join the doc index under an `archive:` id
+(`archive:` + output path, e.g. `archive:tags/rust/index.html`), so templates
+can reach them like any doc: `doc(id="archive:posts/a.json")`,
+`"archive:posts/a.json" | link`, or a collection whose `path` is an
+`archive:` glob (see [collections](collections.md#query-keys)). They stay out
+of ordinary listings — `all()`, bare-glob collections, taxonomies, feeds, and
+sitemaps list only authored docs. If an authored page and an archive page
+render to the same output path, the authored page wins. See
 [the build pipeline](build-pipeline.md).
 
 ## See also

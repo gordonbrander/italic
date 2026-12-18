@@ -50,9 +50,11 @@ fall back to file timestamps. The key-by-key rules are in the
 ## Documents vs. archive pages
 
 Archive templates in `archives/` generate *view pages* — paginated listings,
-feeds, sitemaps — from collections and taxonomies. View pages are rendered
-output only: they are never classified back into collections, taxonomies, or
-backlinks, so a tag page can't tag itself. See [Archives](archives.md).
+feeds, sitemaps — from collections and taxonomies. View pages join the index
+under the `archive:` scheme (`archive:<output path>`), so `doc(id=…)` and the
+URL filters find them, but listings don't: collections match `content:` unless
+their `path` names `archive:`, and taxonomies only ever hold `content:` docs, so
+a tag page can't tag itself. See [Archives](archives.md#how-archives-fit-the-pipeline).
 
 ## See also
 

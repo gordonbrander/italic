@@ -48,8 +48,8 @@ What is in scope depends on what is rendering:
 | `source` | — | — | — | ✓ the doc this page is generated from (same shape as a document's `page`) |
 
 † An archive page's `page` is synthesized: `title` and `summary` are `""`,
-`date`/`updated` are the Unix epoch (don't render them), `id` equals the
-output path, and `page.data` holds the **archive's own frontmatter** (plus
+`date`/`updated` are the Unix epoch (don't render them), `id` is
+`archive:` + the output path, and `page.data` holds the **archive's own frontmatter** (plus
 injected `pagination`/`term`/`source`). Docs returned by `collection()`, `all()`,
 `backlinks`, `related`, and `pagination.items` have the same shape as a
 document's `page`.

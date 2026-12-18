@@ -11,9 +11,10 @@
 //! - [`backlinks`] runs **after markup**, because it inverts `doc.links`, which
 //!   wikilink resolution populates during markup.
 //!
-//! Both define onto the live index in place; generated archive pages are added
-//! later and are deliberately never classified, so `collection()`/`taxonomy()`
-//! only ever list authored docs.
+//! All three run again once archive pages are inserted (see [`crate::build`]).
+//! Queries match one id scheme — `content:` unless a `path` names `archive:` —
+//! and taxonomies classify only `content:` docs, so `collection()`/`taxonomy()`
+//! keep listing authored docs unless a collection asks for archive pages.
 
 use crate::config::Config;
 use crate::doc_index::DocIndex;

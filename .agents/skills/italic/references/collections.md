@@ -25,7 +25,7 @@ directories.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `path` | — | Glob matched against paths in `content/`. `literal_separator` is on: `posts/*.md` stays in one directory; `posts/**` descends. |
+| `path` | — | Glob matched against paths in `content/`. `literal_separator` is on: `posts/*.md` stays in one directory; `posts/**` descends. Prefix it with `archive:` (`archive:posts/*.json`) to list [archive pages](archives.md#how-archives-fit-the-pipeline) by output path instead; a collection matches one scheme or the other, never both. |
 | `order_by` | `date` | `title` \| `date` \| `updated`. |
 | `sort` | `desc` | `asc` \| `desc`. |
 | `omit` | `[]` | Specific documents to exclude, by [`id`](content-model.md#id-a-documents-identity). |

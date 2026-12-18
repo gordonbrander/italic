@@ -288,7 +288,14 @@ impl DocIndex {
             return Vec::new();
         };
 
-        let n = self.docs.len();
+        // Corpus size for idf: authored docs only, so inserting archive pages
+        // doesn't shift scores.
+        // ponytail: O(n) count per call; cache it if `related` ever shows up in a profile.
+        let n = self
+            .docs
+            .keys()
+            .filter(|id| id.scheme == Scheme::Content)
+            .count();
         let mut scores: HashMap<Id, f64> = HashMap::new();
         for (namespace, weight) in &opts.weights {
             if namespace == LINKS {
