@@ -10,13 +10,14 @@
 //! listings.
 
 mod all;
+mod alternates;
 mod backlinks;
 mod collection;
 mod dir;
 mod dirtree;
 mod doc;
 mod entries;
-mod filter_by_id_path;
+mod filter_by_id;
 mod filter_in_dir;
 mod markdown;
 mod meta;
@@ -141,8 +142,9 @@ pub fn build_template_env(config: &Config, index: Arc<DocIndex>) -> Result<Tera>
     doc::register(&mut env, index.clone());
     taxonomy::register(&mut env, index.clone());
     backlinks::register(&mut env, index.clone());
+    alternates::register(&mut env, index.clone());
     related::register(&mut env, index.clone(), config.related.clone());
-    // URL filters resolve `id_path` -> URL through the shared `DocIndex` (O(1)),
+    // URL filters resolve `id` -> URL through the shared `DocIndex` (O(1)),
     // not a cloned `DocMeta` vec.
     url::register(
         &mut env,
@@ -163,6 +165,31 @@ pub fn build_template_env(config: &Config, index: Arc<DocIndex>) -> Result<Tera>
     Ok(env)
 }
 
+/// Parse a template-supplied id string (`"about.md"`, `"archive:x.json"`),
+/// turning a bad scheme into a template error.
+pub(crate) fn parse_id(s: &str) -> tera::TeraResult<crate::id::Id> {
+    crate::id::Id::parse(s).map_err(|e| tera::Error::message(e.to_string()))
+}
+
+/// The parsed `id` of a piped doc value, for the pure list filters
+/// (`omit_docs`, `filter_in_dir`, `filter_by_id`).
+pub(crate) fn value_id(doc: &tera::Value, filter: &str) -> tera::TeraResult<crate::id::Id> {
+    let id = doc
+        .get_from_path("id")
+        .and_then(tera::Value::as_str)
+        .ok_or_else(|| {
+            tera::Error::message(format!(
+                "{filter} filter: every doc must have a string `id`"
+            ))
+        })?;
+    parse_id(id)
+}
+
+/// [`parse_id`] over an `omit=[…]` list.
+pub(crate) fn parse_ids(ids: Vec<String>) -> tera::TeraResult<Vec<crate::id::Id>> {
+    ids.iter().map(|s| parse_id(s)).collect()
+}
+
 /// Filters/functions registered on both envs: pure data/string shaping plus the
 /// `tera-contrib` builtins that shipped inside Tera 1 itself.
 fn register_shared(env: &mut Tera, options: comrak::Options<'static>) {
@@ -170,7 +197,7 @@ fn register_shared(env: &mut Tera, options: comrak::Options<'static>) {
     entries::register(env);
     dir::register(env);
     dirtree::register(env);
-    filter_by_id_path::register(env);
+    filter_by_id::register(env);
     filter_in_dir::register(env);
     omit_docs::register(env);
     markdown::register(env, options, SYNTECT.clone());
@@ -204,6 +231,7 @@ fn register_contrib(env: &mut Tera) {
 /// Template-phase-only function/filter names, stubbed on the markup env.
 const TEMPLATE_ONLY_FUNCTIONS: &[&str] = &["all", "collection", "doc", "taxonomy"];
 const TEMPLATE_ONLY_FILTERS: &[&str] = &[
+    "alternates",
     "backlinks",
     "related",
     "metadata",
@@ -299,6 +327,7 @@ fn rel_template_name(rel: &std::path::Path) -> String {
 mod tests {
     use super::*;
     use crate::doc::Doc;
+    use crate::id::Id;
     use crate::query::Query;
     use std::path::PathBuf;
 
@@ -438,7 +467,7 @@ mod tests {
     fn all_lists_the_all_collection_in_date_desc_order() {
         // `all()` is backed by the always-present `all` collection. With the
         // default query (date desc) it lists every doc newest-first — distinct
-        // from the index's natural id_path order, which would be
+        // from the index's natural id order, which would be
         // `pages/c.md posts/a.md posts/b.md`.
         let mut idx = DocIndex::new();
         idx.insert(one_doc_dated("posts/b.md", "2025-03-01")); // newest
@@ -448,12 +477,15 @@ mod tests {
         let env = build_template_env(&cfg_without_templates(), Arc::new(idx)).unwrap();
         let out = env
             .render_str(
-                "{% for d in all() %}{{ d.id_path }} {% endfor %}",
+                "{% for d in all() %}{{ d.id }} {% endfor %}",
                 &tera::Context::new(),
                 false,
             )
             .unwrap();
-        assert_eq!(out, "posts/b.md pages/c.md posts/a.md ");
+        assert_eq!(
+            out,
+            "content:posts/b.md content:pages/c.md content:posts/a.md "
+        );
     }
 
     #[test]
@@ -469,7 +501,7 @@ mod tests {
         let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
-                "{% set d = doc(id_path=\"posts/hello.md\") %}{{ d.output_path }}",
+                "{% set d = doc(id=\"posts/hello.md\") %}{{ d.output_path }}",
                 &tera::Context::new(),
                 false,
             )
@@ -478,12 +510,12 @@ mod tests {
     }
 
     #[test]
-    fn doc_unknown_id_path_renders_null_not_error() {
-        // Unknown id_path yields `null`, so `{% if doc(...) %}` guards cleanly.
+    fn doc_unknown_id_renders_null_not_error() {
+        // Unknown id yields `null`, so `{% if doc(...) %}` guards cleanly.
         let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         let out = env
             .render_str(
-                "{% set d = doc(id_path=\"missing.md\") %}{% if d %}yes{% else %}no{% endif %}",
+                "{% set d = doc(id=\"missing.md\") %}{% if d %}yes{% else %}no{% endif %}",
                 &tera::Context::new(),
                 false,
             )
@@ -492,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn doc_missing_id_path_argument_is_an_error() {
+    fn doc_missing_id_argument_is_an_error() {
         let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         assert!(
             env.render_str("{{ doc() }}", &tera::Context::new(), false)
@@ -507,7 +539,7 @@ mod tests {
         let ctx = tera::Context::new();
         assert!(
             env.tera
-                .render_str("{{ doc(id_path=\"posts/hello.md\") }}", &ctx, false)
+                .render_str("{{ doc(id=\"posts/hello.md\") }}", &ctx, false)
                 .is_err()
         );
     }
@@ -532,6 +564,19 @@ mod tests {
         let out = env
             .render_str(
                 "{{ 'missing.md' | backlinks | length }}",
+                &tera::Context::new(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(out, "0");
+    }
+
+    #[test]
+    fn template_env_registers_alternates() {
+        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let out = env
+            .render_str(
+                "{{ 'missing.md' | alternates | length }}",
                 &tera::Context::new(),
                 false,
             )
@@ -565,17 +610,17 @@ mod tests {
         );
     }
 
-    /// A minimal doc at `id_path` dated `yyyy-mm-dd`, for the `all()` listing
+    /// A minimal doc at `id` dated `yyyy-mm-dd`, for the `all()` listing
     /// test (which orders by date desc).
-    fn one_doc_dated(id_path: &str, date: &str) -> Doc {
+    fn one_doc_dated(id: &str, date: &str) -> Doc {
         let date = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
             .unwrap()
             .and_hms_opt(0, 0, 0)
             .unwrap()
             .and_utc();
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             date,
             ..Default::default()
         }
@@ -583,7 +628,7 @@ mod tests {
 
     fn one_doc() -> Doc {
         Doc {
-            id_path: PathBuf::from("posts/hello.md"),
+            id: Id::content("posts/hello.md"),
             output_path: PathBuf::from("posts/hello.html"),
             ..Default::default()
         }
@@ -627,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn permalink_filter_errors_on_unknown_id_path() {
+    fn permalink_filter_errors_on_unknown_id() {
         let env = build_markup_env(&cfg_without_templates(), one_doc_meta_snapshot()).unwrap();
         let res = env.tera.render_str(
             "{{ 'missing.md' | permalink }}",
@@ -700,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn link_filter_errors_on_unknown_id_path() {
+    fn link_filter_errors_on_unknown_id() {
         let env = build_template_env(&cfg_without_templates(), one_doc_snapshot()).unwrap();
         assert!(
             env.render_str("{{ 'missing.md' | link }}", &tera::Context::new(), false)
@@ -1233,9 +1278,9 @@ mod tests {
     }
 
     #[test]
-    fn filter_by_id_path_registered_on_both_envs() {
+    fn filter_by_id_registered_on_both_envs() {
         // Pure data shaping, so — like `filter_in_dir` — it lands on both envs.
-        let body = "{{ [] | filter_by_id_path(path=\"posts/**\") | length }}";
+        let body = "{{ [] | filter_by_id(path=\"posts/**\") | length }}";
         let markup = build_markup_env(&cfg_without_templates(), empty_meta_snapshot()).unwrap();
         assert_eq!(
             markup

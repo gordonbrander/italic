@@ -1,0 +1,14 @@
+site:
+  url: https://example.com
+
+collections:
+  posts:
+    path: "posts/*.md"
+  # Archive pages are indexed under `archive:`; a scheme-prefixed glob lists them.
+  post_json:
+    path: "archive:posts/*.json"
+    order_by: title
+    sort: asc
+
+sitemap:
+feed: []

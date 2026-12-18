@@ -21,7 +21,7 @@ src/
   doc.rs           # the Doc type; frontmatter uplift
   permalink.rs     # permalink patterns, pagination URLs
   build.rs         # the pipeline driver — start here
-  build/           # one module per stage: read, classify, defaults,
+  build/           # one module per stage: read, defaults,
                    #   markup (incl. wikilink resolution), archive,
                    #   template, write, static_copy; plus the standard.site
                    #   verification artifacts (well_known, standard_link)

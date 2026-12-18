@@ -2,8 +2,8 @@
 
 An **archive** is a template in `archives/` that generates output pages from a
 collection or taxonomy: paginated blog listings, tag pages, RSS feeds,
-sitemaps. One archive template can emit one page, a paginated series, or a
-whole family of pages (one per tag).
+sitemaps, per-note JSON. One archive template can emit one page, a paginated
+series, or a whole family of pages (one per tag, or one per doc).
 
 ## Collection archives
 
@@ -17,7 +17,7 @@ permalink: /blog/
 per_page: 10
 ---
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -43,9 +43,62 @@ permalink: /tags/:term/
 ---
 <h1>{{ term.text }}</h1>
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
+
+## Doc archives
+
+`kind: doc` emits **one page per doc** in a named collection — another format
+of each doc, like a JSON twin of every note. `:slug`, `:yyyy`, `:mm` and `:dd`
+in the permalink expand against that doc (its file stem and date). Each page
+copies the doc's `title`, `summary`, `date`, `updated` and `terms`, and sets
+`page.canonical` to the doc's `id`:
+
+```yaml
+---
+kind: doc
+collection: notes
+permalink: /notes/:slug.json
+template: note.json
+---
+```
+
+```text
+{# templates/note.json #}
+{% set note = doc(id=page.canonical) %}
+{
+  "title": {{ page.title | json_encode() }},
+  "url": {{ page.canonical | permalink | json_encode() }},
+  "html": {{ note.content | json_encode() }}
+}
+```
+
+`page` is the page being emitted: `page.output_path` is the JSON file,
+`page.id` is `archive:notes/<slug>.json`, and `page.data` holds the archive's
+frontmatter. Reach the rest of the source doc (its rendered `content`, its
+`page.data`) with `doc(id=page.canonical)` — a template-phase function, so do
+it in the `template:`, not the archive body. `page.canonical | permalink` works
+in both.
+
+Going the other way, the source doc's layout can link its alternates with the
+[`alternates`](doc-list-filters.md#alternates--other-renderings-of-this-page)
+filter:
+
+```jinja
+{% for alt in page.id | alternates %}
+  <link rel="alternate" href="{{ alt.id | link }}">
+{% endfor %}
+```
+
+`limit:` caps how many docs get a page (in the collection's order). `per_page:`
+and `query:` are errors here: there is nothing to paginate, and filtering
+belongs in the collection's own definition in `config.yaml`.
+
+`doc()` and listing filters such as `backlinks` and `related` only work in
+templates, not in an archive body (which renders in the
+[markup phase](build-pipeline.md)), so put anything that uses them in the
+`template:`.
 
 ## Scoping a taxonomy archive with `query:`
 
@@ -69,7 +122,7 @@ query:
 ---
 <h1>{{ term.text }}</h1>
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -78,7 +131,7 @@ A term whose docs are *all* filtered out emits no page, so a tag used only outsi
 `kind: collection` archive it's an error, since a collection archive already draws
 from its named collection's query; define the filtered collection in `config.yaml`
 instead. The render-phase counterpart for one-off scoping inside a template is the
-[`filter_by_id_path`](doc-list-filters.md#filter_by_id_path--keep-docs-matching-a-path-glob)
+[`filter_by_id`](doc-list-filters.md#filter_by_id--keep-docs-matching-a-path-glob)
 filter.
 
 ## Capping with `limit`
@@ -95,7 +148,7 @@ limit: 100      # paginate at most the first 100 items…
 per_page: 10    # …10 per page → 10 pages
 ---
 {% for post in pagination.items %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -142,8 +195,16 @@ one directory per term, and `<collection>.xml` respectively.
 ## How archives fit the pipeline
 
 Archives read only the classification of source content — never each other's
-output — so they are order-independent and run in parallel. An archive page is
-never itself classified into collections, taxonomies, or backlinks. See
+output — so they are order-independent and run in parallel.
+
+Once every archive has run, its pages join the doc index under an `archive:` id
+(`archive:` + output path, e.g. `archive:tags/rust/index.html`), so templates
+can reach them like any doc: `doc(id="archive:posts/a.json")`,
+`"archive:posts/a.json" | link`, or a collection whose `path` is an
+`archive:` glob (see [collections](collections.md#query-keys)). They stay out
+of ordinary listings — `all()`, bare-glob collections, taxonomies, feeds, and
+sitemaps list only authored docs. If an authored page and an archive page
+render to the same output path, the authored page wins. See
 [the build pipeline](build-pipeline.md).
 
 ## See also

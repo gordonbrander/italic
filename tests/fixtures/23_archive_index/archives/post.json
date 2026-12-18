@@ -1,0 +1,6 @@
+---
+kind: doc
+collection: posts
+permalink: /posts/:slug.json
+template: post.json
+---

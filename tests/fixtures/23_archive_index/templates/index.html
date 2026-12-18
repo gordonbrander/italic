@@ -1,0 +1,4 @@
+json:{% for d in collection(name="post_json") %} {{ d.id }}{% endfor %}
+all:{% for d in all() %} {{ d.id }}{% endfor %}
+{% set j = doc(id="archive:posts/alpha.json") %}doc: {{ j.output_path }}
+link: {{ "archive:posts/alpha.json" | link }}

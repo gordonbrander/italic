@@ -1,10 +1,10 @@
 //! The in-memory doc store threaded through every build phase. Owns all docs in
-//! a `HashMap<PathBuf, Doc>` keyed by `id_path`, so the dominant access pattern
+//! a `HashMap<Id, Doc>` keyed by `id`, so the dominant access pattern
 //! — O(1) keyed lookup (`doc`, `doc_mut`, `output_path`) — is as cheap as it
 //! gets. Iteration order is therefore unspecified: any consumer that needs a
 //! meaningful order must sort explicitly, and all of them do (collections via
 //! the query sort, taxonomy buckets, `list_backlinks`, `related`, the wikilink
-//! resolver), each with an `id_path` tiebreak for a deterministic total order.
+//! resolver), each with an `id` tiebreak for a deterministic total order.
 //! It is the one-stop-shop for doc iteration: phases mutate docs in parallel
 //! through [`DocIndex::par_docs_mut`], read them through [`DocIndex::docs`], and
 //! project the read-only [`DocMeta`] view via [`DocIndex::to_doc_metas`].
@@ -13,15 +13,16 @@
 //! up front so they evaluate once and are cheap to read from templates:
 //!
 //! - **Collections** — a named [`Query`] result, stored as an ordered
-//!   `Vec<PathBuf>` of `id_path`s. Defined from the `collections:` block in
+//!   `Vec<Id>` of `id`s. Defined from the `collections:` block in
 //!   `config.yaml` (see [`DocIndex::define_collection`]).
 //! - **Taxonomies** — a named classification, stored as a keyed family of
-//!   collections (`BTreeMap<term, Vec<PathBuf>>`). Built-in `tags` plus any
+//!   collections (`BTreeMap<term, Vec<Id>>`). Built-in `tags` plus any
 //!   declared under `taxonomies:` in `config.yaml`; see
 //!   [`DocIndex::define_taxonomies`].
 
 use crate::backlinks::Backlinks;
 use crate::doc::{Doc, DocMeta};
+use crate::id::{Id, Scheme};
 use crate::query::{OrderKey, Query, SortDir};
 use crate::related::{LINKS, Related, idf};
 use rayon::prelude::*;
@@ -30,17 +31,20 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Default)]
 pub struct DocIndex {
-    /// Keyed by `id_path`, for O(1) lookup. `docs()`/`par_docs()` iterate in
+    /// Keyed by `id`, for O(1) lookup. `docs()`/`par_docs()` iterate in
     /// unspecified order; consumers that need a meaningful order sort explicitly
-    /// (with an `id_path` tiebreak), so cached listings stay deterministic.
-    docs: HashMap<PathBuf, Doc>,
-    collections: HashMap<String, Vec<PathBuf>>,
-    taxonomies: HashMap<String, BTreeMap<String, Vec<PathBuf>>>,
-    /// Inverted link graph: `target id_path -> id_paths of docs that link to it`.
-    /// The inverse of every doc's `links`, built once by [`define_backlinks`]
+    /// (with an `id` tiebreak), so cached listings stay deterministic.
+    docs: HashMap<Id, Doc>,
+    collections: HashMap<String, Vec<Id>>,
+    taxonomies: HashMap<String, BTreeMap<String, Vec<Id>>>,
+    /// Inverted link graph: `target id -> ids of docs that link to it`.
+    /// The inverse of every doc's `links`, built once by [`index_backlinks`]
     /// after markup populates `doc.links`. Lets [`list_backlinks`] answer in O(1)
     /// instead of scanning every doc, and is the candidate source for `related`.
-    backlinks: HashMap<PathBuf, Vec<PathBuf>>,
+    backlinks: HashMap<Id, Vec<Id>>,
+    /// Reverse of every doc's `canonical`: `canonical id -> ids of its
+    /// alternates`. Built by [`index_canonicals`](Self::index_canonicals).
+    canonicals: HashMap<Id, Vec<Id>>,
     /// Co-located media files: `content/`-relative paths of every non-content
     /// file (anything that isn't `.md`/`.html`/`.yaml`) found during [`read`].
     /// They are never docs — the markup phase resolves `![](…)`/`![[…]]`
@@ -56,9 +60,9 @@ impl DocIndex {
         DocIndex::default()
     }
 
-    /// Insert (or replace) a doc, keyed by its `id_path`.
+    /// Insert (or replace) a doc, keyed by its `id`.
     pub fn insert(&mut self, doc: Doc) {
-        self.docs.insert(doc.id_path.clone(), doc);
+        self.docs.insert(doc.id.clone(), doc);
     }
 
     /// Record a co-located media file by its `content/`-relative path.
@@ -98,31 +102,38 @@ impl DocIndex {
         self.docs.values().map(DocMeta::from).collect()
     }
 
-    /// O(1) lookup of a doc by `id_path`.
-    pub fn doc(&self, id_path: &Path) -> Option<&Doc> {
-        self.docs.get(id_path)
+    /// O(1) lookup of a doc by `id`.
+    pub fn doc(&self, id: &Id) -> Option<&Doc> {
+        self.docs.get(id)
     }
 
-    /// O(1) mutable lookup of a doc by `id_path`. Used by the defaults phase to
+    /// O(1) mutable lookup of a doc by `id`. Used by the defaults phase to
     /// fill frontmatter on a collection's members.
-    pub fn doc_mut(&mut self, id_path: &Path) -> Option<&mut Doc> {
-        self.docs.get_mut(id_path)
+    pub fn doc_mut(&mut self, id: &Id) -> Option<&mut Doc> {
+        self.docs.get_mut(id)
     }
 
-    /// O(1) lookup of a doc's `output_path` by `id_path`, for the URL filters.
-    pub fn output_path(&self, id_path: &Path) -> Option<&Path> {
-        self.docs.get(id_path).map(|d| d.output_path.as_path())
+    /// O(1) lookup of a doc's `output_path` by `id`, for the URL filters.
+    pub fn output_path(&self, id: &Id) -> Option<&Path> {
+        self.docs.get(id).map(|d| d.output_path.as_path())
     }
 
     // --- collections -------------------------------------------------------
 
-    /// Evaluate `query` once over every doc and cache the matching `id_path`s,
+    /// Define every configured collection, in `config.yaml` order.
+    pub fn define_collections(&mut self, collections: &[(String, Query)]) {
+        for (name, query) in collections {
+            self.define_collection(name, query);
+        }
+    }
+
+    /// Evaluate `query` once over every doc and cache the matching `id`s,
     /// in query order, under `name`.
     pub fn define_collection(&mut self, name: &str, query: &Query) {
         let ids = query
             .evaluate(self.docs.values())
             .into_iter()
-            .map(|d| d.id_path.clone())
+            .map(|d| d.id.clone())
             .collect();
         self.collections.insert(name.to_string(), ids);
     }
@@ -138,7 +149,7 @@ impl DocIndex {
     }
 
     /// Docs belonging to any of the named collections — the deduplicated union
-    /// (a doc in several appears once), sorted by `id_path` for deterministic
+    /// (a doc in several appears once), sorted by `id` for deterministic
     /// iteration. Used by the atproto layer, where `atproto.collections` names
     /// several collections to publish.
     pub fn union_collections(&self, names: &[String]) -> Vec<&Doc> {
@@ -146,8 +157,8 @@ impl DocIndex {
             .iter()
             .flat_map(|name| self.get_collection(name))
             .collect();
-        docs.sort_by(|a, b| a.id_path.cmp(&b.id_path));
-        docs.dedup_by(|a, b| a.id_path == b.id_path);
+        docs.sort_by(|a, b| a.id.cmp(&b.id));
+        docs.dedup_by(|a, b| a.id == b.id);
         docs
     }
 
@@ -168,18 +179,18 @@ impl DocIndex {
     }
 
     /// Generic taxonomy builder. `term_fn` returns the term slugs a doc belongs
-    /// under; the doc's `id_path` is pushed onto each term's collection. Each
-    /// collection is then ordered deterministically (date desc, `id_path`
-    /// tiebreak) to match the default query order rather than raw `id_path`
+    /// under; the doc's `id` is pushed onto each term's collection. Each
+    /// collection is then ordered deterministically (date desc, `id`
+    /// tiebreak) to match the default query order rather than raw `id`
     /// order.
     fn define_taxonomy<F>(&mut self, name: &str, term_fn: F)
     where
         F: Fn(&Doc) -> Vec<String>,
     {
-        let mut taxonomy: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        let mut taxonomy: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         for doc in self.docs.values() {
             for term in term_fn(doc) {
-                taxonomy.entry(term).or_default().push(doc.id_path.clone());
+                taxonomy.entry(term).or_default().push(doc.id.clone());
             }
         }
         for ids in taxonomy.values_mut() {
@@ -192,8 +203,8 @@ impl DocIndex {
         self.taxonomies.insert(name.to_string(), taxonomy);
     }
 
-    /// The named taxonomy's `term -> id_path`s map, or `None` if undefined.
-    pub fn get_taxonomy(&self, name: &str) -> Option<&BTreeMap<String, Vec<PathBuf>>> {
+    /// The named taxonomy's `term -> id`s map, or `None` if undefined.
+    pub fn get_taxonomy(&self, name: &str) -> Option<&BTreeMap<String, Vec<Id>>> {
         self.taxonomies.get(name)
     }
 
@@ -202,37 +213,66 @@ impl DocIndex {
     /// Build the inverted link graph from every doc's `links`: for each doc and
     /// each of its outbound targets, record the doc as a linker of that target.
     /// Iteration order is unspecified, so each target's linker list is unordered
-    /// here; per-query ordering (with an `id_path` tiebreak) is applied by
+    /// here; per-query ordering (with an `id` tiebreak) is applied by
     /// [`list_backlinks`]. Must run after markup populates `doc.links`.
-    pub fn define_backlinks(&mut self) {
-        let mut backlinks: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    pub fn index_backlinks(&mut self) {
+        let mut backlinks: HashMap<Id, Vec<Id>> = HashMap::new();
         for doc in self.docs.values() {
             for target in &doc.links {
                 backlinks
                     .entry(target.clone())
                     .or_default()
-                    .push(doc.id_path.clone());
+                    .push(doc.id.clone());
             }
         }
         self.backlinks = backlinks;
     }
 
+    // --- canonicals -------------------------------------------------------
+
+    /// Build the reverse `canonical` map. Each list is sorted by id, so
+    /// [`alternates`](Self::alternates) is deterministic.
+    pub fn index_canonicals(&mut self) {
+        let mut canonicals: HashMap<Id, Vec<Id>> = HashMap::new();
+        for doc in self.docs.values() {
+            if let Some(canonical) = &doc.canonical {
+                canonicals
+                    .entry(canonical.clone())
+                    .or_default()
+                    .push(doc.id.clone());
+            }
+        }
+        for ids in canonicals.values_mut() {
+            ids.sort();
+        }
+        self.canonicals = canonicals;
+    }
+
+    /// Docs whose `canonical` is `id` (its alternate renderings), sorted by id.
+    pub fn alternates(&self, id: &Id) -> Vec<&Doc> {
+        self.canonicals
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|alt| self.docs.get(alt))
+            .collect()
+    }
+
     /// Docs that link to `target`, ordered and filtered per `opts`. Reads the
-    /// cached inverted index ([`define_backlinks`]) — an O(1) lookup rather than
+    /// cached inverted index ([`index_backlinks`]) — an O(1) lookup rather than
     /// a scan over every doc — then applies `omit`, `order_by`/`sort`, and
     /// `limit` at query time, the way [`get_collection`](Self::get_collection)
     /// consumers layer runtime filtering over a cached listing. An unknown
     /// `target` yields an empty `Vec`.
-    pub fn list_backlinks(&self, target: &Path, opts: &Backlinks) -> Vec<&Doc> {
-        let omit: std::collections::HashSet<&Path> =
-            opts.omit.iter().map(PathBuf::as_path).collect();
+    pub fn list_backlinks(&self, target: &Id, opts: &Backlinks) -> Vec<&Doc> {
+        let omit: std::collections::HashSet<&Id> = opts.omit.iter().collect();
 
         let mut results: Vec<&Doc> = self
             .backlinks
             .get(target)
             .into_iter()
             .flat_map(|ids| ids.iter())
-            .filter(|id| !omit.contains(id.as_path()))
+            .filter(|id| !omit.contains(id))
             .filter_map(|id| self.docs.get(id))
             .collect();
 
@@ -246,9 +286,9 @@ impl DocIndex {
                 SortDir::Asc => cmp,
                 SortDir::Desc => cmp.reverse(),
             };
-            // Stable tiebreak on `id_path` for a total order regardless of the
+            // Stable tiebreak on `id` for a total order regardless of the
             // cached linker order.
-            cmp.then_with(|| a.id_path.cmp(&b.id_path))
+            cmp.then_with(|| a.id.cmp(&b.id))
         });
 
         if let Some(n) = opts.limit {
@@ -276,15 +316,22 @@ impl DocIndex {
     /// [`idf`](crate::related::idf)). The query doc is never related to itself
     /// (the guard only bites on a genuine self-link or shared own-term), and
     /// `opts.omit` drops further docs, both before `limit`. Ties break by `date`
-    /// desc then `id_path` asc, matching the other listings. An unknown `post`
+    /// desc then `id` asc, matching the other listings. An unknown `post`
     /// yields an empty `Vec`.
-    pub fn related(&self, post: &Path, opts: &Related) -> Vec<&Doc> {
+    pub fn related(&self, post: &Id, opts: &Related) -> Vec<&Doc> {
         let Some(post_doc) = self.docs.get(post) else {
             return Vec::new();
         };
 
-        let n = self.docs.len();
-        let mut scores: HashMap<PathBuf, f64> = HashMap::new();
+        // Corpus size for idf: authored docs only, so inserting archive pages
+        // doesn't shift scores.
+        // ponytail: O(n) count per call; cache it if `related` ever shows up in a profile.
+        let n = self
+            .docs
+            .keys()
+            .filter(|id| id.scheme == Scheme::Content)
+            .count();
+        let mut scores: HashMap<Id, f64> = HashMap::new();
         for (namespace, weight) in &opts.weights {
             if namespace == LINKS {
                 // Backlinks: docs that link to `post`.
@@ -331,7 +378,7 @@ impl DocIndex {
             sb.partial_cmp(sa)
                 .unwrap_or(std::cmp::Ordering::Equal) // score desc
                 .then_with(|| b.date.cmp(&a.date)) // date desc
-                .then_with(|| a.id_path.cmp(&b.id_path)) // id_path asc
+                .then_with(|| a.id.cmp(&b.id)) // id asc
         });
 
         let mut docs: Vec<&Doc> = ranked.into_iter().map(|(doc, _)| doc).collect();
@@ -342,7 +389,7 @@ impl DocIndex {
     }
 
     /// Docs that link to `target` (its backlinks), or an empty slice if none.
-    fn linkers(&self, target: &Path) -> &[PathBuf] {
+    fn linkers(&self, target: &Id) -> &[Id] {
         self.backlinks.get(target).map_or(&[], Vec::as_slice)
     }
 
@@ -350,7 +397,7 @@ impl DocIndex {
     /// i.e. those that link to it plus the target doc itself (which contributes
     /// its own id as a term). Feeds [`idf`](crate::related::idf) so that linking
     /// a widely-cited hub counts for less than a rarely-cited one.
-    fn link_df(&self, target: &Path) -> usize {
+    fn link_df(&self, target: &Id) -> usize {
         self.linkers(target).len() + usize::from(self.docs.contains_key(target))
     }
 }
@@ -358,8 +405,10 @@ impl DocIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
     use crate::query::OrderKey;
     use chrono::{DateTime, NaiveDate, Utc};
+    use std::path::{Path, PathBuf};
 
     fn at(date: &str) -> DateTime<Utc> {
         NaiveDate::parse_from_str(date, "%Y-%m-%d")
@@ -369,10 +418,10 @@ mod tests {
             .and_utc()
     }
 
-    fn doc(id_path: &str, title: &str, date: &str) -> Doc {
+    fn doc(id: &str, title: &str, date: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             title: title.to_string(),
             date: at(date),
             updated: at(date),
@@ -420,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn union_collections_dedups_and_sorts_by_id_path() {
+    fn union_collections_dedups_and_sorts_by_id() {
         let mut index = index(vec![
             doc("posts/a.md", "A", "2025-01-01"),
             doc("posts/b.md", "B", "2025-03-01"),
@@ -439,8 +488,11 @@ mod tests {
         index.define_collection("posts", &posts);
         index.define_collection("all", &Query::default());
         let union = index.union_collections(&["posts".to_string(), "all".to_string()]);
-        let ids: Vec<&str> = union.iter().map(|d| d.id_path.to_str().unwrap()).collect();
-        // Deduped (posts/* appear once) and id_path-sorted.
+        let ids: Vec<&str> = union
+            .iter()
+            .map(|d| d.id.path().to_str().unwrap())
+            .collect();
+        // Deduped (posts/* appear once) and id-sorted.
         assert_eq!(ids, vec!["notes/c.md", "posts/a.md", "posts/b.md"]);
         // Unknown names contribute nothing; empty list yields empty.
         assert_eq!(index.union_collections(&["nope".to_string()]).len(), 0);
@@ -449,7 +501,7 @@ mod tests {
 
     #[test]
     fn collection_order_is_stable_across_equal_sort_keys() {
-        // Same date — the id_path tiebreak must give a deterministic order.
+        // Same date — the id tiebreak must give a deterministic order.
         let mut index = index(vec![
             doc("a.md", "A", "2025-01-01"),
             doc("b.md", "B", "2025-01-01"),
@@ -462,7 +514,7 @@ mod tests {
         index.define_collection("all", &q);
         let ids: Vec<&str> = index
             .get_collection("all")
-            .map(|d| d.id_path.to_str().unwrap())
+            .map(|d| d.id.path().to_str().unwrap())
             .collect();
         assert_eq!(ids, vec!["a.md", "b.md", "c.md"]);
     }
@@ -488,9 +540,28 @@ mod tests {
         // `rust` has both, date desc → b (Mar) before a (Jan).
         assert_eq!(
             tags.get("rust").unwrap(),
-            &vec![PathBuf::from("b.md"), PathBuf::from("a.md")]
+            &vec![Id::content("b.md"), Id::content("a.md")]
         );
-        assert_eq!(tags.get("go").unwrap(), &vec![PathBuf::from("b.md")]);
+        assert_eq!(tags.get("go").unwrap(), &vec![Id::content("b.md")]);
+    }
+
+    #[test]
+    fn alternates_reverse_canonical() {
+        let note = doc("a.md", "A", "2025-01-01");
+        let mut json = doc("x", "J", "2025-01-01");
+        json.id = Id::archive("a.json");
+        json.canonical = Some(note.id.clone());
+        let mut txt = json.clone();
+        txt.id = Id::archive("a.txt");
+        let mut idx = index(vec![note, txt, json]);
+        idx.index_canonicals();
+        let ids: Vec<String> = idx
+            .alternates(&Id::content("a.md"))
+            .iter()
+            .map(|d| d.id.to_string())
+            .collect();
+        assert_eq!(ids, ["archive:a.json", "archive:a.txt"]);
+        assert!(idx.alternates(&Id::archive("a.json")).is_empty());
     }
 
     #[test]
@@ -513,7 +584,7 @@ mod tests {
                 .unwrap()
                 .get("tech")
                 .unwrap(),
-            &vec![PathBuf::from("a.md")]
+            &vec![Id::content("a.md")]
         );
     }
 
@@ -527,10 +598,10 @@ mod tests {
     fn output_path_round_trips() {
         let index = index(vec![doc("posts/a.md", "A", "2025-01-01")]);
         assert_eq!(
-            index.output_path(Path::new("posts/a.md")),
+            index.output_path(&Id::content("posts/a.md")),
             Some(Path::new("posts/a.html"))
         );
-        assert_eq!(index.output_path(Path::new("missing.md")), None);
+        assert_eq!(index.output_path(&Id::content("missing.md")), None);
     }
 
     #[test]
@@ -546,25 +617,25 @@ mod tests {
 
     use crate::backlinks::Backlinks;
 
-    fn linking(id_path: &str, title: &str, date: &str, links: &[&str]) -> Doc {
+    fn linking(id: &str, title: &str, date: &str, links: &[&str]) -> Doc {
         Doc {
-            links: links.iter().map(PathBuf::from).collect(),
-            ..doc(id_path, title, date)
+            links: links.iter().map(|l| Id::content(*l)).collect(),
+            ..doc(id, title, date)
         }
     }
 
-    /// Build an index and populate its inverted link graph — the read+classify
+    /// Build an index and populate its inverted link graph — the read+index
     /// pairing for backlink queries.
     fn linked_index(docs: Vec<Doc>) -> DocIndex {
         let mut idx = index(docs);
-        idx.define_backlinks();
+        idx.index_backlinks();
         idx
     }
 
     #[test]
     fn list_backlinks_no_backlinks_returns_empty() {
         let index = linked_index(vec![linking("a.md", "A", "2025-01-01", &[])]);
-        let results = index.list_backlinks(Path::new("b.md"), &Backlinks::default());
+        let results = index.list_backlinks(&Id::content("b.md"), &Backlinks::default());
         assert!(results.is_empty());
     }
 
@@ -574,7 +645,7 @@ mod tests {
             linking("a.md", "A", "2025-01-01", &["b.md"]),
             linking("b.md", "B", "2025-01-02", &[]),
         ]);
-        let results = index.list_backlinks(Path::new("b.md"), &Backlinks::default());
+        let results = index.list_backlinks(&Id::content("b.md"), &Backlinks::default());
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "A");
     }
@@ -586,7 +657,7 @@ mod tests {
             linking("c.md", "C", "2025-01-03", &["b.md", "other.md"]),
             linking("d.md", "D", "2025-01-02", &["other.md"]),
         ]);
-        let results = index.list_backlinks(Path::new("b.md"), &Backlinks::default());
+        let results = index.list_backlinks(&Id::content("b.md"), &Backlinks::default());
         assert_eq!(results.len(), 2);
     }
 
@@ -597,7 +668,7 @@ mod tests {
             linking("b.md", "B", "2025-02-01", &["target.md"]),
             linking("c.md", "C", "2025-03-01", &["target.md"]),
         ]);
-        let results = index.list_backlinks(Path::new("target.md"), &Backlinks::default());
+        let results = index.list_backlinks(&Id::content("target.md"), &Backlinks::default());
         let titles: Vec<&str> = results.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, vec!["C", "B", "A"]);
     }
@@ -614,7 +685,7 @@ mod tests {
             sort: SortDir::Asc,
             ..Default::default()
         };
-        let results = index.list_backlinks(Path::new("target.md"), &opts);
+        let results = index.list_backlinks(&Id::content("target.md"), &opts);
         let titles: Vec<&str> = results.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, vec!["Alpha", "Bravo", "Charlie"]);
     }
@@ -627,10 +698,10 @@ mod tests {
             linking("c.md", "C", "2025-03-01", &["target.md"]),
         ]);
         let opts = Backlinks {
-            omit: vec![PathBuf::from("b.md")],
+            omit: vec![Id::content("b.md")],
             ..Default::default()
         };
-        let results = index.list_backlinks(Path::new("target.md"), &opts);
+        let results = index.list_backlinks(&Id::content("target.md"), &opts);
         let titles: Vec<&str> = results.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, vec!["C", "A"]);
     }
@@ -644,10 +715,10 @@ mod tests {
             linking("target.md", "Target", "2025-01-02", &["target.md"]),
         ]);
         let opts = Backlinks {
-            omit: vec![PathBuf::from("target.md")],
+            omit: vec![Id::content("target.md")],
             ..Default::default()
         };
-        let results = index.list_backlinks(Path::new("target.md"), &opts);
+        let results = index.list_backlinks(&Id::content("target.md"), &opts);
         let titles: Vec<&str> = results.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, vec!["A"]);
     }
@@ -664,7 +735,7 @@ mod tests {
             ..Default::default()
         };
         // Default order is date desc, so the newest two survive the truncate.
-        let results = index.list_backlinks(Path::new("target.md"), &opts);
+        let results = index.list_backlinks(&Id::content("target.md"), &opts);
         let titles: Vec<&str> = results.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, vec!["C", "B"]);
     }
@@ -678,11 +749,11 @@ mod tests {
             linking("c.md", "C", "2025-03-01", &["target.md"]),
         ]);
         let opts = Backlinks {
-            omit: vec![PathBuf::from("c.md")],
+            omit: vec![Id::content("c.md")],
             limit: Some(1),
             ..Default::default()
         };
-        let results = index.list_backlinks(Path::new("target.md"), &opts);
+        let results = index.list_backlinks(&Id::content("target.md"), &opts);
         let titles: Vec<&str> = results.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, vec!["B"]);
     }
@@ -691,7 +762,7 @@ mod tests {
     fn list_backlinks_does_not_include_self_unless_self_links() {
         // Source linking to itself should still appear in its own backlinks.
         let index = linked_index(vec![linking("a.md", "A", "2025-01-01", &["a.md"])]);
-        let results = index.list_backlinks(Path::new("a.md"), &Backlinks::default());
+        let results = index.list_backlinks(&Id::content("a.md"), &Backlinks::default());
         assert_eq!(results.len(), 1);
     }
 
@@ -704,7 +775,7 @@ mod tests {
     fn related_index(docs: Vec<Doc>) -> DocIndex {
         let mut idx = index(docs);
         idx.define_taxonomies(&["tags".to_string()]);
-        idx.define_backlinks();
+        idx.index_backlinks();
         idx
     }
 
@@ -726,7 +797,7 @@ mod tests {
             with_tags(doc("a.md", "A", "2025-01-02"), &["rust", "ssg"]), // 2 shared
             with_tags(doc("b.md", "B", "2025-01-03"), &["rust"]),        // 1 shared
         ]);
-        let results = index.related(Path::new("p.md"), &weights(&[("tags", 1.0)]));
+        let results = index.related(&Id::content("p.md"), &weights(&[("tags", 1.0)]));
         assert_eq!(titles(&results), vec!["A", "B"]);
     }
 
@@ -742,11 +813,17 @@ mod tests {
             ]
         };
         let tags_heavy = related_index(docs());
-        let r = tags_heavy.related(Path::new("p.md"), &weights(&[("tags", 3.0), (LINKS, 1.0)]));
+        let r = tags_heavy.related(
+            &Id::content("p.md"),
+            &weights(&[("tags", 3.0), (LINKS, 1.0)]),
+        );
         assert_eq!(titles(&r), vec!["A", "B"]);
 
         let links_heavy = related_index(docs());
-        let r = links_heavy.related(Path::new("p.md"), &weights(&[("tags", 1.0), (LINKS, 3.0)]));
+        let r = links_heavy.related(
+            &Id::content("p.md"),
+            &weights(&[("tags", 1.0), (LINKS, 3.0)]),
+        );
         assert_eq!(titles(&r), vec!["B", "A"]);
     }
 
@@ -758,7 +835,10 @@ mod tests {
             with_tags(linking("p.md", "P", "2025-01-01", &["p.md"]), &["rust"]),
             with_tags(doc("a.md", "A", "2025-01-02"), &["rust"]),
         ]);
-        let results = index.related(Path::new("p.md"), &weights(&[("tags", 1.0), (LINKS, 1.0)]));
+        let results = index.related(
+            &Id::content("p.md"),
+            &weights(&[("tags", 1.0), (LINKS, 1.0)]),
+        );
         assert_eq!(titles(&results), vec!["A"]);
     }
 
@@ -770,7 +850,7 @@ mod tests {
             linking("b.md", "B", "2025-01-02", &["c.md"]),
             doc("c.md", "C", "2025-01-03"),
         ]);
-        let results = index.related(Path::new("p.md"), &weights(&[(LINKS, 1.0)]));
+        let results = index.related(&Id::content("p.md"), &weights(&[(LINKS, 1.0)]));
         // C (forward link) and B (co-citation) are both related.
         let mut got = titles(&results);
         got.sort();
@@ -784,24 +864,24 @@ mod tests {
             doc("b.md", "B", "2025-01-02"),
         ]);
         // Forward: A links B → B is related to A.
-        let from_a = index.related(Path::new("a.md"), &weights(&[(LINKS, 1.0)]));
+        let from_a = index.related(&Id::content("a.md"), &weights(&[(LINKS, 1.0)]));
         assert_eq!(titles(&from_a), vec!["B"]);
         // Backlink: B is linked by A → A is related to B.
-        let from_b = index.related(Path::new("b.md"), &weights(&[(LINKS, 1.0)]));
+        let from_b = index.related(&Id::content("b.md"), &weights(&[(LINKS, 1.0)]));
         assert_eq!(titles(&from_b), vec!["A"]);
     }
 
     #[test]
-    fn related_tie_break_is_date_then_id_path() {
+    fn related_tie_break_is_date_then_id() {
         // All three share the tag, so scores tie; order falls back to date desc
-        // then id_path asc. b/c share a date, so id_path breaks them.
+        // then id asc. b/c share a date, so id breaks them.
         let index = related_index(vec![
             with_tags(doc("p.md", "P", "2025-01-01"), &["rust"]),
             with_tags(doc("a.md", "A", "2025-03-01"), &["rust"]), // newest
             with_tags(doc("b.md", "B", "2025-02-01"), &["rust"]),
             with_tags(doc("c.md", "C", "2025-02-01"), &["rust"]), // same date as b
         ]);
-        let results = index.related(Path::new("p.md"), &weights(&[("tags", 1.0)]));
+        let results = index.related(&Id::content("p.md"), &weights(&[("tags", 1.0)]));
         assert_eq!(titles(&results), vec!["A", "B", "C"]);
     }
 
@@ -812,11 +892,11 @@ mod tests {
             with_tags(doc("a.md", "A", "2025-03-01"), &["rust"]),
             with_tags(doc("b.md", "B", "2025-02-01"), &["rust"]),
         ]);
-        let all = index.related(Path::new("p.md"), &weights(&[("tags", 1.0)]));
+        let all = index.related(&Id::content("p.md"), &weights(&[("tags", 1.0)]));
         assert_eq!(all.len(), 2);
 
         let limited = index.related(
-            Path::new("p.md"),
+            &Id::content("p.md"),
             &Related {
                 limit: Some(1),
                 ..weights(&[("tags", 1.0)])
@@ -833,9 +913,9 @@ mod tests {
             with_tags(doc("b.md", "B", "2025-02-01"), &["rust"]),
         ]);
         let results = index.related(
-            Path::new("p.md"),
+            &Id::content("p.md"),
             &Related {
-                omit: vec![PathBuf::from("a.md")],
+                omit: vec![Id::content("a.md")],
                 ..weights(&[("tags", 1.0)])
             },
         );
@@ -848,14 +928,17 @@ mod tests {
             doc("p.md", "P", "2025-01-01"),
             with_tags(doc("a.md", "A", "2025-01-02"), &["rust"]),
         ]);
-        let results = index.related(Path::new("p.md"), &weights(&[("tags", 1.0), (LINKS, 1.0)]));
+        let results = index.related(
+            &Id::content("p.md"),
+            &weights(&[("tags", 1.0), (LINKS, 1.0)]),
+        );
         assert!(results.is_empty());
     }
 
     #[test]
     fn related_unknown_post_is_empty() {
         let index = related_index(vec![with_tags(doc("p.md", "P", "2025-01-01"), &["rust"])]);
-        let results = index.related(Path::new("missing.md"), &weights(&[("tags", 1.0)]));
+        let results = index.related(&Id::content("missing.md"), &weights(&[("tags", 1.0)]));
         assert!(results.is_empty());
     }
 }

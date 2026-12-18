@@ -98,7 +98,7 @@ Resolution mirrors Obsidian's behavior:
 2. Among matches, the winner is the one with the smallest directory distance
    from the linking document — your own folder beats a sibling folder beats a
    distant one.
-3. Remaining ties break by lexicographically smallest `id_path`, so builds are
+3. Remaining ties break by lexicographically smallest `id`, so builds are
    deterministic.
 
 A resolved link renders as an anchor; an unresolved one as a span:
@@ -123,8 +123,8 @@ Render a page's backlinks in its layout with the `backlinks` filter:
 ```jinja
 <h2>Linked from</h2>
 <ul>
-{% for src in page.id_path | backlinks(order_by="title", sort="asc") %}
-  <li><a href="{{ src.id_path | link }}">{{ src.title }}</a></li>
+{% for src in page.id | backlinks(order_by="title", sort="asc") %}
+  <li><a href="{{ src.id | link }}">{{ src.title }}</a></li>
 {% endfor %}
 </ul>
 ```

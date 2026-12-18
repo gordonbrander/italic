@@ -1,0 +1,1 @@
+{"label": "note-json", "title": "Second Note", "canonical": "content:posts/second-note.md", "url": "https://example.com/posts/second-note.html", "out": "posts/second-note.json", "tags": {}, "backlinks": ["First Note"], "html": "<p>World.</p>\n"}

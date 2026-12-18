@@ -15,7 +15,7 @@
 //!     {% if n.kind == "dir" %}
 //!       <li>{{ n.name }}{{<tree nodes={n.children} />}}</li>
 //!     {% else %}
-//!       <li><a href="{{ n.doc.id_path | link }}">{{ n.doc.title }}</a></li>
+//!       <li><a href="{{ n.doc.id | link }}">{{ n.doc.title }}</a></li>
 //!     {% endif %}
 //!   {% endfor %}
 //! </ul>

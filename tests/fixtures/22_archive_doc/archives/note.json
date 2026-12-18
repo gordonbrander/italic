@@ -1,0 +1,7 @@
+---
+kind: doc
+collection: posts
+permalink: /posts/:slug.json
+template: note.json
+label: note-json
+---

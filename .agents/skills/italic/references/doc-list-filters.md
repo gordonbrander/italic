@@ -1,41 +1,53 @@
 # Doc-list filters — sorting, scoping, and pruning lists of docs
 
-`backlinks` and `related` read the link graph, so they are **template-phase
-only**; the rest work in both phases (see
+`backlinks`, `related`, and `alternates` read the doc index, so they are
+**template-phase only**; the rest work in both phases (see
 [context](template-context.md#the-two-phases)).
 
 ## `backlinks` — pages that link to this one
 
-Pipe an `id_path`; returns the docs whose wikilinks resolve to it.
+Pipe an `id`; returns the docs whose wikilinks resolve to it.
 
 | Kwarg | Default | Meaning |
 |-------|---------|---------|
 | `order_by` | `date` | `title` \| `date` \| `updated`. |
 | `sort` | `desc` | `asc` \| `desc`. |
-| `omit` | `[]` | `id_path`s to exclude (e.g. `omit=[page.id_path]` drops a self-link). |
+| `omit` | `[]` | `id`s to exclude (e.g. `omit=[page.id]` drops a self-link). |
 | `limit` | unlimited | Max items. |
 
 ```jinja
-{% for src in page.id_path | backlinks(order_by="title", sort="asc") %}
+{% for src in page.id | backlinks(order_by="title", sort="asc") %}
   <li>{{ src.title }}</li>
 {% endfor %}
 ```
 
 ## `related` — pages related to this page
 
-Pipe an `id_path`; returns the most related pages, best-match first, scored by
+Pipe an `id`; returns the most related pages, best-match first, scored by
 the weights configured under [`related:`](related.md). The page is always
 excluded from its own results; ties break by `date` descending, then
-`id_path`.
+`id`.
 
 | Kwarg | Default | Meaning |
 |-------|---------|---------|
 | `limit` | unlimited | Max items. |
-| `omit` | `[]` | `id_path`s to exclude. |
+| `omit` | `[]` | `id`s to exclude. |
 
 ```jinja
-{% for doc in page.id_path | related(limit=5) %}
-  <li><a href="{{ doc.id_path | link }}">{{ doc.title }}</a></li>
+{% for doc in page.id | related(limit=5) %}
+  <li><a href="{{ doc.id | link }}">{{ doc.title }}</a></li>
+{% endfor %}
+```
+
+## `alternates` — other renderings of this page
+
+Pipe an `id`; returns the docs whose [`page.canonical`](template-context.md)
+is that id, sorted by `id`. A [doc archive](archives.md#doc-archives)
+sets `canonical` on every page it emits, so a note can link its JSON twin:
+
+```jinja
+{% for alt in page.id | alternates %}
+  <link rel="alternate" href="{{ alt.id | link }}">
 {% endfor %}
 ```
 
@@ -65,7 +77,7 @@ carry the original `doc`. Children sort by `name`. Walk it with a recursive
     {% if n.kind == "dir" %}
       <li>{{ n.name }}{{<tree nodes={n.children} />}}</li>
     {% else %}
-      <li><a href="{{ n.doc.id_path | link }}">{{ n.doc.title }}</a></li>
+      <li><a href="{{ n.doc.id | link }}">{{ n.doc.title }}</a></li>
     {% endif %}
   {% endfor %}
 </ul>
@@ -76,22 +88,22 @@ carry the original `doc`. Children sort by `name`. Walk it with a recursive
 
 ## `filter_in_dir` — keep docs in one directory
 
-Keeps only the docs whose `id_path` is an **immediate** child of `dir` (nested
-subdirectories excluded), sorted by `id_path`.
+Keeps only the docs whose `id` is an **immediate** child of `dir` (nested
+subdirectories excluded), sorted by `id`.
 
 | Kwarg | Required | Meaning |
 |-------|----------|---------|
 | `dir` | yes | A literal directory; `""` for top-level docs. Not auto-derived from a file path — wrap one with `dir(...)`. |
-| `omit` | no | `id_path`s to exclude. |
+| `omit` | no | `id`s to exclude. |
 
 ```jinja
 {% set siblings = collection(name="all")
-     | filter_in_dir(dir=dir(path=page.id_path), omit=[page.id_path]) %}
+     | filter_in_dir(dir=dir(path=page.id), omit=[page.id]) %}
 ```
 
-## `filter_by_id_path` — keep docs matching a path glob
+## `filter_by_id` — keep docs matching a path glob
 
-Keeps only the docs whose `id_path` matches `path`, a glob with the same
+Keeps only the docs whose `id` matches `path`, a glob with the same
 semantics as a collection [query](collections.md): `literal_separator` is on,
 so `posts/*.md` stays within one directory while `posts/**` descends. Unlike
 `filter_in_dir`, it **preserves input order** — it filters, never re-sorts.
@@ -102,25 +114,25 @@ an archive's [`query:`](archives.md#scoping-a-taxonomy-archive-with-query)):
 
 | Kwarg | Required | Meaning |
 |-------|----------|---------|
-| `path` | yes | A glob matched against each doc's `id_path`. |
-| `omit` | no | `id_path`s to exclude. |
+| `path` | yes | A glob matched against each doc's `id`. |
+| `omit` | no | `id`s to exclude. |
 
 ```jinja
-{% set posts = taxonomy(name="tags")["rust"] | filter_by_id_path(path="posts/**") %}
+{% set posts = taxonomy(name="tags")["rust"] | filter_by_id(path="posts/**") %}
 ```
 
-## `omit_docs` — drop docs from a list by `id_path`
+## `omit_docs` — drop docs from a list by `id`
 
-Removes docs whose `id_path` appears in `omit`, preserving input order. The
+Removes docs whose `id` appears in `omit`, preserving input order. The
 general-purpose complement to the `omit` kwargs built into `collection`,
 `backlinks`, `related`, and `filter_in_dir`.
 
 | Kwarg | Required | Meaning |
 |-------|----------|---------|
-| `omit` | yes | Array of `id_path` strings; an empty array is a passthrough. |
+| `omit` | yes | Array of `id` strings; an empty array is a passthrough. |
 
 ```jinja
-{% set others = collection(name="all") | omit_docs(omit=[page.id_path]) %}
+{% set others = collection(name="all") | omit_docs(omit=[page.id]) %}
 ```
 
 ## See also

@@ -11,10 +11,10 @@
 
 use crate::config::Config;
 use crate::doc_index::DocIndex;
+use crate::id::Id;
 use anyhow::Result;
 use serde_yaml_ng::Mapping;
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 pub fn run(config: &Config, index: &mut DocIndex) -> Result<()> {
     if config.defaults.is_empty() {
@@ -23,11 +23,11 @@ pub fn run(config: &Config, index: &mut DocIndex) -> Result<()> {
 
     // Combine defaults of every collection it belongs to, in config
     // order so a later `defaults:` entry overwrites an earlier one on overlap.
-    let mut per_doc: HashMap<PathBuf, Mapping> = HashMap::new();
+    let mut per_doc: HashMap<Id, Mapping> = HashMap::new();
     for (name, frontmatter) in &config.defaults {
-        let ids: Vec<PathBuf> = index
+        let ids: Vec<Id> = index
             .get_collection(name)
-            .map(|doc| doc.id_path.clone())
+            .map(|doc| doc.id.clone())
             .collect();
         for id in ids {
             let combined = per_doc.entry(id).or_default();
@@ -53,9 +53,10 @@ pub fn run(config: &Config, index: &mut DocIndex) -> Result<()> {
 mod tests {
     use super::*;
     use crate::doc::Doc;
+    use crate::id::Id;
     use crate::query::Query;
     use globset::GlobBuilder;
-    use std::path::Path;
+    use std::path::PathBuf;
 
     fn glob(pattern: &str) -> Query {
         Query {
@@ -69,10 +70,10 @@ mod tests {
         }
     }
 
-    fn doc(id_path: &str) -> Doc {
+    fn doc(id: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             ..Default::default()
         }
     }
@@ -104,10 +105,10 @@ mod tests {
         for d in docs {
             index.insert(d);
         }
-        crate::build::classify::collections(&config, &mut index);
+        index.define_collections(&config.collections);
         run(&config, &mut index).unwrap();
-        // Mirror the pipeline: taxonomies are classified after defaults.
-        crate::build::classify::taxonomies(&config, &mut index);
+        // Mirror the pipeline: taxonomies are indexed after defaults.
+        index.define_taxonomies(&config.taxonomies);
         index
     }
 
@@ -125,12 +126,12 @@ mod tests {
             vec![doc("a.md"), doc("b.md")],
         );
         assert_eq!(
-            index.doc(Path::new("a.md")).unwrap().template.as_deref(),
+            index.doc(&Id::content("a.md")).unwrap().template.as_deref(),
             Some("special.html")
         );
         // `b.md` only matched `all`.
         assert_eq!(
-            index.doc(Path::new("b.md")).unwrap().template.as_deref(),
+            index.doc(&Id::content("b.md")).unwrap().template.as_deref(),
             Some("base.html")
         );
     }
@@ -146,10 +147,7 @@ mod tests {
             vec![doc("posts/p.md")],
         );
         let tags = index.get_taxonomy("tags").unwrap();
-        assert_eq!(
-            tags.get("rust").unwrap(),
-            &vec![PathBuf::from("posts/p.md")]
-        );
+        assert_eq!(tags.get("rust").unwrap(), &vec![Id::content("posts/p.md")]);
     }
 
     #[test]
@@ -165,7 +163,7 @@ mod tests {
         );
         assert_eq!(
             index
-                .doc(Path::new("posts/p.md"))
+                .doc(&Id::content("posts/p.md"))
                 .unwrap()
                 .template
                 .as_deref(),

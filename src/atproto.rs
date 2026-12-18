@@ -31,6 +31,7 @@ use crate::atproto::document::StrongRef;
 use crate::config::Config;
 use crate::doc::Doc;
 use crate::doc_index::DocIndex;
+use crate::id::Id;
 use crate::site_data::SiteData;
 use anyhow::{Context, Result, anyhow, bail};
 use atrium_api::types::{BlobRef, Unknown};
@@ -65,7 +66,7 @@ pub fn publish(
     let (site_image, static_roots) = cover_inputs(config, site_data);
 
     // The docs to publish: the deduplicated union of the configured
-    // collections, id_path-sorted for deterministic, diffable syncs.
+    // collections, id-sorted for deterministic, diffable syncs.
     let docs = index.union_collections(&atproto.collections);
 
     // Document rkeys are derived from each doc's absolute canonical URL, so the
@@ -208,11 +209,7 @@ fn confirm_posts(pending: &[PendingPost]) -> Result<()> {
     let n = pending.len();
     println!("{n} new Bluesky post(s) will be created (posts are never updated or deleted):");
     for post in pending {
-        println!(
-            "  {} — \"{}\"",
-            post.doc.id_path.display(),
-            bsky::preview(&post.text, 60)
-        );
+        println!("  {} — \"{}\"", post.doc.id, bsky::preview(&post.text, 60));
     }
     if !std::io::stdin().is_terminal() {
         bail!(
@@ -275,7 +272,7 @@ fn dry_run(
         };
         println!(
             "    put {} (rkey={}){cover}",
-            doc.id_path.display(),
+            doc.id,
             document::document_rkey(&url)
         );
     }
@@ -284,7 +281,7 @@ fn dry_run(
         for post in pending {
             println!(
                 "    create post for {} — \"{}\"",
-                post.doc.id_path.display(),
+                post.doc.id,
                 bsky::preview(&post.text, 60)
             );
         }
@@ -352,11 +349,11 @@ async fn sync(
     let mut posts_created = 0usize;
     let mut covers = Covers::new(site_image, static_roots);
 
-    // Pending post text by id_path, for the per-doc loop below.
-    let pending: HashMap<&Path, &str> = bsky_work
+    // Pending post text by id, for the per-doc loop below.
+    let pending: HashMap<&Id, &str> = bsky_work
         .pending
         .iter()
-        .map(|p| (p.doc.id_path.as_path(), p.text.as_str()))
+        .map(|p| (&p.doc.id, p.text.as_str()))
         .collect();
 
     for doc in docs {
@@ -366,17 +363,13 @@ async fn sync(
         // Create the doc's Bluesky post first (if pending), so the strongRef
         // exists for the document record built below. State is saved after
         // each create — the post is the one write that must never repeat.
-        if let Some(text) = pending.get(doc.id_path.as_path()) {
+        if let Some(text) = pending.get(&doc.id) {
             let thumb = covers.upload(&client, doc).await?;
             let created_at =
                 chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             let post = bsky::post(text, &url, &doc.title, &doc.summary, thumb, &created_at);
             let written = client.create_record(bsky::POST_NSID, &post).await?;
-            println!(
-                "  post created for {}: {}",
-                doc.id_path.display(),
-                written.uri
-            );
+            println!("  post created for {}: {}", doc.id, written.uri);
             bsky_work.state.posts.insert(
                 state::state_key(doc),
                 state::PostRef {
@@ -564,7 +557,7 @@ impl<'a> Covers<'a> {
                     &url,
                     format!(
                         "warning: cannot upload external image URL as coverImage for {}: {url} — skipping",
-                        doc.id_path.display()
+                        doc.id
                     ),
                 );
                 None
@@ -722,11 +715,11 @@ mod tests {
     }
 
     /// A doc with `bsky:` frontmatter text and the given date.
-    fn bsky_doc(id_path: &str, text: &str, date: &str) -> Doc {
+    fn bsky_doc(id: &str, text: &str, date: &str) -> Doc {
         let mut data = Mapping::new();
         data.insert("bsky".into(), text.into());
         Doc {
-            id_path: std::path::PathBuf::from(id_path),
+            id: crate::id::Id::content(id),
             data,
             date: chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
                 .unwrap()
@@ -762,7 +755,7 @@ mod tests {
     #[test]
     fn plan_bsky_posts_skips_docs_without_frontmatter() {
         let plain = Doc {
-            id_path: std::path::PathBuf::from("plain.md"),
+            id: crate::id::Id::content("plain.md"),
             date: chrono::Utc::now(),
             ..Doc::default()
         };
@@ -785,8 +778,8 @@ mod tests {
             &state::State::default(),
         )
         .unwrap();
-        let ids: Vec<_> = pending.iter().map(|p| p.doc.id_path.clone()).collect();
-        assert_eq!(ids, vec![std::path::PathBuf::from("new.md")]);
+        let ids: Vec<_> = pending.iter().map(|p| p.doc.id.clone()).collect();
+        assert_eq!(ids, vec![crate::id::Id::content("new.md")]);
         assert_eq!(pending[0].text, "new post");
     }
 
@@ -804,7 +797,7 @@ mod tests {
         let doc = bsky_doc("a.md", "hello", "2026-07-20");
         let mut state = state::State::default();
         state.posts.insert(
-            "a.md".into(),
+            "content:a.md".into(),
             state::PostRef {
                 uri: "at://did:plc:abc/app.bsky.feed.post/3lwa".into(),
                 cid: "bafy".into(),
@@ -821,7 +814,7 @@ mod tests {
         let mut data = Mapping::new();
         data.insert("bsky".into(), 42.into());
         let doc = Doc {
-            id_path: std::path::PathBuf::from("bad.md"),
+            id: crate::id::Id::content("bad.md"),
             data,
             ..Doc::default()
         };

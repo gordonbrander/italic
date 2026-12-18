@@ -89,23 +89,21 @@ pub fn frontmatter_text(doc: &Doc) -> Result<Option<String>> {
     let Some(value) = doc.data.get("bsky") else {
         return Ok(None);
     };
-    let text = value.as_str().map(str::trim).ok_or_else(|| {
-        anyhow!(
-            "{}: `bsky:` must be a string (the post text)",
-            doc.id_path.display()
-        )
-    })?;
+    let text = value
+        .as_str()
+        .map(str::trim)
+        .ok_or_else(|| anyhow!("{}: `bsky:` must be a string (the post text)", doc.id))?;
     if text.is_empty() {
         return Err(anyhow!(
             "{}: `bsky:` is empty — write the post text, or remove the key to skip the post",
-            doc.id_path.display()
+            doc.id
         ));
     }
     let graphemes = text.graphemes(true).count();
     if graphemes > MAX_GRAPHEMES {
         return Err(anyhow!(
             "{}: `bsky:` text is {graphemes} graphemes — Bluesky caps posts at {MAX_GRAPHEMES}",
-            doc.id_path.display()
+            doc.id
         ));
     }
     Ok(Some(text.to_string()))
@@ -125,14 +123,14 @@ pub fn preview(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
     use serde_yaml_ng::{Mapping, Value};
-    use std::path::PathBuf;
 
     fn doc_with_bsky(value: Value) -> Doc {
         let mut data = Mapping::new();
         data.insert(Value::String("bsky".into()), value);
         Doc {
-            id_path: PathBuf::from("blog/hello.md"),
+            id: Id::content("blog/hello.md"),
             data,
             ..Doc::default()
         }

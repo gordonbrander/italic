@@ -25,10 +25,10 @@ directories.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `path` | — | Glob matched against paths in `content/`. `literal_separator` is on: `posts/*.md` stays in one directory; `posts/**` descends. |
+| `path` | — | Glob matched against paths in `content/`. `literal_separator` is on: `posts/*.md` stays in one directory; `posts/**` descends. Prefix it with `archive:` (`archive:posts/*.json`) to list [archive pages](archives.md#how-archives-fit-the-pipeline) by output path instead; a collection matches one scheme or the other, never both. |
 | `order_by` | `date` | `title` \| `date` \| `updated`. |
 | `sort` | `desc` | `asc` \| `desc`. |
-| `omit` | `[]` | Specific documents to exclude, by `id_path`. |
+| `omit` | `[]` | Specific documents to exclude, by [`id`](content-model.md#id-a-documents-identity). |
 
 Unknown keys are a build error, so typos fail loudly. There's deliberately no
 `limit` key — capping is a render-time concern (see below).
@@ -43,7 +43,7 @@ Read a collection with the `collection()` function:
 
 ```jinja
 {% for post in collection(name="posts", limit=10) %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 
@@ -52,8 +52,8 @@ collection's definition-time `omit`, and is applied before `limit`. Handy when
 a page wants to exclude itself from a collection it belongs to:
 
 ```jinja
-{% for post in collection(name="posts", omit=[page.id_path], limit=5) %}
-  <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+{% for post in collection(name="posts", omit=[page.id], limit=5) %}
+  <a href="{{ post.id | permalink }}">{{ post.title }}</a>
 {% endfor %}
 ```
 

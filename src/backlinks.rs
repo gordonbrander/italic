@@ -4,12 +4,11 @@
 //! options struct that shapes ordering and filtering of that result.
 
 use crate::query::{OrderKey, SortDir};
-use std::path::PathBuf;
 
 pub struct Backlinks {
     pub order_by: OrderKey,
     pub sort: SortDir,
-    pub omit: Vec<PathBuf>,
+    pub omit: Vec<crate::id::Id>,
     pub limit: Option<usize>,
 }
 

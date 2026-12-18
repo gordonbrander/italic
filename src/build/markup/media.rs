@@ -114,7 +114,7 @@ pub fn resolve_in_ast<'a>(
             Kind::Wiki(target) => {
                 // Only claim wikilinks that name an asset; plain note links fall
                 // through to the wikilink pass untouched.
-                if let Some(id) = resolve_by_name(&target, &source.id_path, assets) {
+                if let Some(id) = resolve_by_name(&target, source.id.path(), assets) {
                     let display = node_text(node);
                     let label = if display.is_empty() { target } else { display };
                     let url = asset_url(&id, base_path);
@@ -158,7 +158,7 @@ fn resolve_relative(
     if path_part.is_empty() || is_external(path_part) || path_part.starts_with('/') {
         return None;
     }
-    let source_dir = source.id_path.parent().unwrap_or(Path::new(""));
+    let source_dir = source.id.path().parent().unwrap_or(Path::new(""));
     let normalized = normalize(&source_dir.join(path_part))?;
     if assets.by_path.contains(&normalized) {
         Some(format!("{}{}", asset_url(&normalized, base_path), suffix))
@@ -182,7 +182,7 @@ fn render_embeds(text: &str, source: &Doc, assets: &AssetIndex, base_path: &str)
             Some((t, a)) => (t.trim(), Some(a.trim())),
             None => (inner.trim(), None),
         };
-        if let Some(id) = resolve_by_name(target, &source.id_path, assets) {
+        if let Some(id) = resolve_by_name(target, source.id.path(), assets) {
             out.push_str(&html::escape(&rest[..start]));
             out.push_str(&render_embed(&id, alias.unwrap_or(target), base_path));
             replaced = true;
@@ -262,8 +262,8 @@ fn resolve_by_name(target: &str, source_id: &Path, assets: &AssetIndex) -> Optio
 /// The mirrored output URL for an asset: `base_path` + `/` + its `content/`-
 /// relative path, with `/` separators on every platform. Root-relative so it is
 /// correct regardless of the referencing page's permalink.
-fn asset_url(id_path: &Path, base_path: &str) -> String {
-    let rel = id_path
+fn asset_url(id: &Path, base_path: &str) -> String {
+    let rel = id
         .components()
         .filter_map(|c| match c {
             Component::Normal(s) => s.to_str(),
@@ -324,18 +324,20 @@ fn normalize(p: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::Id;
+    use std::path::PathBuf;
 
-    fn source_doc(id_path: &str) -> Doc {
+    fn source_doc(id: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
-            output_path: PathBuf::from(id_path).with_extension("html"),
+            id: Id::content(id),
+            output_path: PathBuf::from(id).with_extension("html"),
             ..Default::default()
         }
     }
 
-    fn source_with_output(id_path: &str, output_path: &str) -> Doc {
+    fn source_with_output(id: &str, output_path: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id_path),
+            id: Id::content(id),
             output_path: PathBuf::from(output_path),
             ..Default::default()
         }

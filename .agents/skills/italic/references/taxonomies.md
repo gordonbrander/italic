@@ -52,7 +52,7 @@ List a taxonomy's terms and their documents with `taxonomy()`:
 {% for slug, docs in taxonomy(name="tags") %}
   <h2>{{ slug }}</h2>
   {% for post in docs %}
-    <a href="{{ post.id_path | permalink }}">{{ post.title }}</a>
+    <a href="{{ post.id | permalink }}">{{ post.title }}</a>
   {% endfor %}
 {% endfor %}
 ```
@@ -86,7 +86,7 @@ A term is global — it gathers docs from every path — so to scope a shared ta
 one section (e.g. only its `posts/**` docs), filter by path: a taxonomy archive
 takes a [`query:`](archives.md#scoping-a-taxonomy-archive-with-query) sub-mapping,
 and inside any template you can pipe a term's docs through
-[`filter_by_id_path`](doc-list-filters.md#filter_by_id_path--keep-docs-matching-a-path-glob).
+[`filter_by_id`](doc-list-filters.md#filter_by_id--keep-docs-matching-a-path-glob).
 
 ## See also
 

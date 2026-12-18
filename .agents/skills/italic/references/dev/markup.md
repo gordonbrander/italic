@@ -141,7 +141,7 @@ already does it.
 ## Passes can harvest, not just transform
 
 Two passes return data alongside their edits. `wikilink::resolve_in_ast` returns
-the deduplicated `id_path`s it resolved, which the caller assigns to `doc.links`
+the deduplicated `id`s it resolved, which the caller assigns to `doc.links`
 — that is the input to the backlink graph. `hashtag::extract_in_ast` returns the
 tag texts it stripped, which land in `doc.terms`. This is the markup phase's only
 cross-doc output; everything else a pass does is confined to one document's tree.

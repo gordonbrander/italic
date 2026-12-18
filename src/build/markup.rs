@@ -41,7 +41,7 @@ pub fn render(env: &MarkupEnv, site_data: &SiteData, doc: &mut Doc) -> Result<()
     let rendered = env
         .tera
         .render_str(&doc.content, &ctx, false)
-        .with_context(|| format!("markup-phase Tera in {}", doc.id_path.display()))?;
+        .with_context(|| format!("markup-phase Tera in {}", doc.id))?;
 
     // Markdown bodies are parsed by comrak; wikilinks are resolved on the AST
     // (spec §8), so they are code-span aware — `[[…]]` inside a fence stays
@@ -87,7 +87,7 @@ pub fn render(env: &MarkupEnv, site_data: &SiteData, doc: &mut Doc) -> Result<()
             plugins.render.codefence_syntax_highlighter = Some(env.syntect.as_ref());
             let mut out = String::new();
             comrak::format_html_with_plugins(root, &env.options, &mut out, &plugins)
-                .with_context(|| format!("comrak render in {}", doc.id_path.display()))?;
+                .with_context(|| format!("comrak render in {}", doc.id))?;
             out
         }
         DocKind::Raw | DocKind::Yaml => rendered,

@@ -24,7 +24,6 @@ use crate::config::Config;
 use crate::doc_index::DocIndex;
 use anyhow::Result;
 use serde_yaml_ng::Value;
-use std::path::PathBuf;
 
 /// Frontmatter/data key the AT-URI is exposed under (read by templates as
 /// `page.data.atproto_uri`).
@@ -59,11 +58,11 @@ fn inject(
     base_path: &str,
     collections: &[String],
 ) {
-    let ids: Vec<PathBuf> = index
+    let ids: Vec<crate::id::Id> = index
         .union_collections(collections)
         .iter()
         .filter(|doc| !doc.draft)
-        .map(|doc| doc.id_path.clone())
+        .map(|doc| doc.id.clone())
         .collect();
     for id in ids {
         let Some(doc) = index.doc_mut(&id) else {
@@ -81,16 +80,17 @@ fn inject(
 mod tests {
     use super::*;
     use crate::doc::Doc;
+    use crate::id::Id;
     use crate::query::Query;
     use serde_yaml_ng::Mapping;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     const DID: &str = "did:plc:testabc";
     const SITE_URL: &str = "https://example.com";
 
     fn doc(id: &str, output: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id),
+            id: Id::content(id),
             output_path: PathBuf::from(output),
             ..Doc::default()
         }
@@ -109,7 +109,7 @@ mod tests {
 
     fn uri_of<'a>(index: &'a DocIndex, id: &str) -> Option<&'a str> {
         index
-            .doc(Path::new(id))
+            .doc(&Id::content(id))
             .unwrap()
             .data
             .get(DATA_KEY)

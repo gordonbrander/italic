@@ -41,8 +41,7 @@ fn make_stub(config: &Config, doc: &Doc, redirect_from: &str) -> Option<Output> 
     let Some(output_path) = permalink::redirect_output_path(redirect_from) else {
         eprintln!(
             "skipping invalid redirect_from '{}' in {}",
-            redirect_from,
-            doc.id_path.display()
+            redirect_from, doc.id
         );
         return None;
     };
@@ -60,7 +59,7 @@ fn make_stub(config: &Config, doc: &Doc, redirect_from: &str) -> Option<Output> 
     Some(Output {
         output_path,
         content: render_stub(&doc.title, &target, &target_absolute),
-        id_path: doc.id_path.clone(),
+        id: doc.id.clone(),
     })
 }
 

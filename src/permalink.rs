@@ -2,10 +2,10 @@ use crate::slug;
 use chrono::{DateTime, Datelike, Utc};
 use std::path::{Component, Path, PathBuf};
 
-/// Default render location: mirror `id_path` with an `.html` extension.
+/// Default render location: mirror `id` with an `.html` extension.
 /// Used when a doc declares no `permalink:` field in frontmatter.
-pub fn default_for(id_path: &Path) -> PathBuf {
-    id_path.with_extension("html")
+pub fn default_for(id: &Path) -> PathBuf {
+    id.with_extension("html")
 }
 
 /// Expand a `permalink:` pattern (spec §5.1) into a path relative to the
@@ -13,11 +13,8 @@ pub fn default_for(id_path: &Path) -> PathBuf {
 /// A leading `/` is stripped; a trailing `/` means "write `index.html` here".
 /// `term` is `Some(slug)` for taxonomy archive pages and `None` otherwise —
 /// when `None`, a literal `:term` in the pattern is left untouched.
-pub fn expand(pattern: &str, id_path: &Path, date: &DateTime<Utc>, term: Option<&str>) -> PathBuf {
-    let stem = id_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
+pub fn expand(pattern: &str, id: &Path, date: &DateTime<Utc>, term: Option<&str>) -> PathBuf {
+    let stem = id.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
     let slug = slug::slugify(stem);
     let trailing_slash = pattern.ends_with('/');
     let mut expanded = pattern

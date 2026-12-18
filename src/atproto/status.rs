@@ -63,11 +63,11 @@ impl RemoteDoc {
 /// The classified comparison of expected records against the PDS.
 #[derive(Default)]
 struct Report {
-    /// id_paths whose document record is present and identical, in id_path order.
+    /// ids whose document record is present and identical, in id order.
     published: Vec<String>,
-    /// (id_path, rkey) pairs present but differing from local content.
+    /// (id, rkey) pairs present but differing from local content.
     changed: Vec<(String, String)>,
-    /// (id_path, rkey) pairs absent from the PDS, in id_path order.
+    /// (id, rkey) pairs absent from the PDS, in id order.
     missing: Vec<(String, String)>,
     /// AT-URIs of this site's document records with no matching local doc.
     orphaned: Vec<String>,
@@ -79,13 +79,11 @@ struct Report {
 /// are ignored.
 fn classify(expected: &BTreeMap<String, Expected>, remote: &[RemoteDoc], site_uri: &str) -> Report {
     let mut report = Report::default();
-    for (id_path, exp) in expected {
+    for (id, exp) in expected {
         match remote.iter().find(|r| r.rkey == exp.rkey) {
-            None => report.missing.push((id_path.clone(), exp.rkey.clone())),
-            Some(r) if compare::equal(&exp.record, &r.value) => {
-                report.published.push(id_path.clone())
-            }
-            Some(_) => report.changed.push((id_path.clone(), exp.rkey.clone())),
+            None => report.missing.push((id.clone(), exp.rkey.clone())),
+            Some(r) if compare::equal(&exp.record, &r.value) => report.published.push(id.clone()),
+            Some(_) => report.changed.push((id.clone(), exp.rkey.clone())),
         }
     }
     for r in remote {
@@ -238,20 +236,20 @@ async fn check(
 
     let report = classify(expected, &remote, site_uri);
 
-    for id_path in &report.published {
-        println!("  ok       {id_path}");
+    for id in &report.published {
+        println!("  ok       {id}");
     }
-    for (id_path, rkey) in &report.changed {
-        println!("  CHANGED  {id_path} (rkey={rkey}) — local content differs from the PDS");
+    for (id, rkey) in &report.changed {
+        println!("  CHANGED  {id} (rkey={rkey}) — local content differs from the PDS");
     }
-    for (id_path, rkey) in &report.missing {
-        println!("  MISSING  {id_path} (rkey={rkey})");
+    for (id, rkey) in &report.missing {
+        println!("  MISSING  {id} (rkey={rkey})");
     }
     for uri in &report.orphaned {
         println!("  ORPHANED {uri} (no matching local doc — deleted or renamed?)");
     }
-    for id_path in post_pending {
-        println!("  POST PENDING {id_path} — bsky post not yet created");
+    for id in post_pending {
+        println!("  POST PENDING {id} — bsky post not yet created");
     }
     for (key, uri) in stale_posts {
         println!(

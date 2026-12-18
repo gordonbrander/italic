@@ -237,6 +237,16 @@ fn archive_limit() {
 }
 
 #[test]
+fn archive_doc() {
+    run_build("22_archive_doc");
+}
+
+#[test]
+fn archive_index() {
+    run_build("23_archive_index");
+}
+
+#[test]
 fn wikilinks() {
     run_build("09_wikilinks");
 }

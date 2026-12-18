@@ -9,33 +9,24 @@ use rayon::prelude::*;
 use std::sync::Arc;
 use tera::Tera;
 
-/// Render every source doc (read-only, from the frozen `classification`) and
-/// every archive-emitted page into its final output, returning [`Output`]s for
-/// [`write::run`](super::write::run).
+/// Render every doc in the frozen index — authored and archive pages alike —
+/// into its final output, returning [`Output`]s for
+/// [`write::run`](super::write::run). Rendering is read-only, so no clone of
+/// the corpus is needed.
 ///
-/// The env's `collection()`/`taxonomy()`/`backlinks` functions read the frozen
-/// classification (source docs only — archive pages are absent by design).
-/// Rendering is read-only: source docs are never mutated, so no clone of the
-/// corpus is needed; archive pages are owned and consumed here.
-pub fn run(
-    config: &Config,
-    site_data: &SiteData,
-    classification: &Arc<DocIndex>,
-    archive_docs: Vec<Doc>,
-) -> Result<Vec<Output>> {
-    let env = build_template_env(config, classification.clone())?;
+/// Outputs are ordered `content:` before `archive:` so that, with
+/// first-writer-wins, an authored page beats an archive page on the same
+/// output path.
+pub fn run(config: &Config, site_data: &SiteData, index: &Arc<DocIndex>) -> Result<Vec<Output>> {
+    let env = build_template_env(config, index.clone())?;
 
     // `Tera::render` takes `&self`, so the env is shared across Rayon workers by
     // reference. Each doc renders independently into its own output.
-    let mut outputs: Vec<Output> = classification
+    let mut outputs: Vec<Output> = index
         .par_docs()
         .map(|doc| render(&env, site_data, doc))
         .collect::<Result<Vec<_>>>()?;
-    let archive_outputs: Vec<Output> = archive_docs
-        .par_iter()
-        .map(|doc| render(&env, site_data, doc))
-        .collect::<Result<Vec<_>>>()?;
-    outputs.extend(archive_outputs);
+    outputs.sort_by_key(|o| o.id.scheme);
     Ok(outputs)
 }
 
@@ -47,7 +38,7 @@ fn render(env: &Tera, site_data: &SiteData, doc: &Doc) -> Result<Output> {
         return Ok(Output {
             output_path: doc.output_path.clone(),
             content: doc.content.clone(),
-            id_path: doc.id_path.clone(),
+            id: doc.id.clone(),
         });
     };
 
@@ -61,16 +52,12 @@ fn render(env: &Tera, site_data: &SiteData, doc: &Doc) -> Result<Output> {
     if let Some(term) = doc.data.get("term") {
         ctx.insert("term", term);
     }
-    let content = env.render(template_name, &ctx).with_context(|| {
-        format!(
-            "rendering template `{}` for {}",
-            template_name,
-            doc.id_path.display()
-        )
-    })?;
+    let content = env
+        .render(template_name, &ctx)
+        .with_context(|| format!("rendering template `{}` for {}", template_name, doc.id))?;
     Ok(Output {
         output_path: doc.output_path.clone(),
         content,
-        id_path: doc.id_path.clone(),
+        id: doc.id.clone(),
     })
 }

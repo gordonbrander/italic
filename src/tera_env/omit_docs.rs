@@ -1,19 +1,20 @@
-//! `docs | omit_docs(omit=[...])` — drop docs by `id_path` from a piped array.
+//! `docs | omit_docs(omit=[...])` — drop docs by `id` from a piped array.
 //! The general-purpose complement to the `omit` kwarg baked into `collection`,
 //! `backlinks`, `related`, and `filter_in_dir`: use it to exclude docs from any
 //! list those functions don't cover (a `dirtree` input, a concatenation, the
 //! current page from a hand-built array). Registered on both envs — it reads
-//! `id_path` off each value and never touches the index, so it is pure data
+//! `id` off each value and never touches the index, so it is pure data
 //! shaping like `dirtree`/`filter_in_dir`.
 //!
 //! Input order is preserved (it is a subtraction, not a re-sort):
 //!
 //! ```html
-//! {% set others = collection(name="all") | omit_docs(omit=[page.id_path]) %}
+//! {% set others = collection(name="all") | omit_docs(omit=[page.id]) %}
 //! ```
 
+use crate::id::Id;
 use std::collections::HashSet;
-use tera::{Error, Kwargs, State, Tera, TeraResult, Value};
+use tera::{Kwargs, State, Tera, TeraResult, Value};
 
 pub fn register(env: &mut Tera) {
     env.register_filter(
@@ -21,25 +22,19 @@ pub fn register(env: &mut Tera) {
         |docs: &[Value], kwargs: Kwargs, _: &State| -> TeraResult<Value> {
             // `omit` is required — the filter's whole purpose, so a missing arg
             // is an author error. An empty array is a no-op passthrough.
-            let omit = kwargs.must_get::<Vec<String>>("omit")?;
-            let omit: HashSet<&str> = omit.iter().map(String::as_str).collect();
-            omit_docs(docs, &omit)
+            let omit = super::parse_ids(kwargs.must_get::<Vec<String>>("omit")?)?;
+            omit_docs(docs, &omit.iter().collect())
         },
     );
 }
 
-/// Keep docs whose `id_path` is not in `omit`, in the original order. Kept free
+/// Keep docs whose `id` is not in `omit`, in the original order. Kept free
 /// of Tera plumbing so it can be unit-tested directly.
-fn omit_docs(docs: &[Value], omit: &HashSet<&str>) -> TeraResult<Value> {
+fn omit_docs(docs: &[Value], omit: &HashSet<&Id>) -> TeraResult<Value> {
     let mut kept: Vec<Value> = Vec::new();
     for doc in docs {
-        let id_path = doc
-            .get_from_path("id_path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                Error::message("omit_docs filter: every doc must have a string `id_path`")
-            })?;
-        if !omit.contains(id_path) {
+        let id = super::value_id(doc, "omit_docs")?;
+        if !omit.contains(&id) {
             kept.push(doc.clone());
         }
     }
@@ -52,10 +47,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     /// A doc value with just the fields `omit_docs` reads/echoes.
-    fn doc(id_path: &str, title: &str) -> Value {
-        let map: BTreeMap<&str, &str> = [("id_path", id_path), ("title", title)]
-            .into_iter()
-            .collect();
+    fn doc(id: &str, title: &str) -> Value {
+        let map: BTreeMap<&str, &str> = [("id", id), ("title", title)].into_iter().collect();
         Value::from_serializable(&map)
     }
 
@@ -65,7 +58,7 @@ mod tests {
             .unwrap()
             .iter()
             .map(|d| {
-                d.get_from_path("id_path")
+                d.get_from_path("id")
                     .and_then(Value::as_str)
                     .unwrap()
                     .to_string()
@@ -76,7 +69,8 @@ mod tests {
     #[test]
     fn drops_listed_docs_preserving_order() {
         let docs = [doc("c.md", "C"), doc("a.md", "A"), doc("b.md", "B")];
-        let omit: HashSet<&str> = ["a.md"].into_iter().collect();
+        let id = Id::content("a.md");
+        let omit: HashSet<&Id> = [&id].into_iter().collect();
         let out = omit_docs(&docs, &omit).unwrap();
         // Order preserved (not re-sorted); only `a.md` removed.
         assert_eq!(ids(&out), vec!["c.md", "b.md"]);
@@ -90,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_id_path_is_an_error() {
+    fn missing_id_is_an_error() {
         let no_id = Value::from_serializable(&BTreeMap::from([("title", "No id")]));
         assert!(omit_docs(&[no_id], &HashSet::new()).is_err());
     }

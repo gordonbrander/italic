@@ -97,7 +97,7 @@ from
 | What can `config.yaml` contain? | `references/config.md` |
 | What frontmatter keys does a document take? | `references/frontmatter.md` |
 | What do the commands print? Env vars? Exit codes? | `references/cli.md` |
-| What is a document / an `id_path`? | `references/content-model.md` |
+| What is a document / an `id`? | `references/content-model.md` |
 | Build stages — why can't my template see X? | `references/build-pipeline.md` |
 | What variables exist in this template? Which phase am I in? | `references/template-context.md` |
 | How do I list docs — `collection()`, `all()`, `taxonomy()`, `doc()`? | `references/template-functions.md` |

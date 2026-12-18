@@ -8,6 +8,7 @@ pub mod doc;
 pub mod doc_index;
 pub mod frontmatter;
 pub mod html;
+pub mod id;
 pub mod permalink;
 pub mod query;
 pub mod related;

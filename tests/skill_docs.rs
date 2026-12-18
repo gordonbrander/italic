@@ -27,7 +27,9 @@ fn md_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&d) else { continue };
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -204,7 +206,11 @@ fn skill_links_resolve() {
             check_links(&file, &mut failures);
         }
     }
-    assert!(failures.is_empty(), "broken links:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "broken links:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// SKILL.md's routing table is the complete directory listing: remote agents
@@ -259,8 +265,7 @@ fn fallback_url_matches_layout() {
         return;
     }
     let skill = fs::read_to_string(skill_dir().join("SKILL.md")).unwrap();
-    let expected =
-        "https://raw.githubusercontent.com/gordonbrander/italic/main/.agents/skills/italic/references/";
+    let expected = "https://raw.githubusercontent.com/gordonbrander/italic/main/.agents/skills/italic/references/";
     assert!(
         skill.contains(expected),
         "SKILL.md's raw fallback URL must be exactly `{expected}`"
@@ -292,14 +297,20 @@ fn src_doc_paths_exist() {
             rest = &rest[start + needle.len()..];
         }
     }
-    assert!(failures.is_empty(), "stale src paths:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "stale src paths:\n{}",
+        failures.join("\n")
+    );
 }
 
 fn rs_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&d) else { continue };
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {

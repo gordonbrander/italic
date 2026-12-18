@@ -56,7 +56,7 @@ re-publishing a document updates it in place, and `atproto status` re-derives
 the same rkeys to check them against the PDS.
 
 Note the rkey now tracks the **published URL** (via `output_path`/permalink), not
-the source `id_path`. Changing a doc's `permalink:` frontmatter changes its rkey.
+the source `id`. Changing a doc's `permalink:` frontmatter changes its rkey.
 
 This contrasts with Bluesky posts in the same repo, which use **server-assigned
 TID rkeys** via `createRecord` (create-once) — see `atproto.rs` and `state.rs`.

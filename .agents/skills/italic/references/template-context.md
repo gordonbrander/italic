@@ -31,25 +31,27 @@ Tera runs twice per build ([why](build-pipeline.md#consequences-worth-knowing)):
 
 | Phase | Names |
 |-------|-------|
-| Template only | `collection()`, `all()`, `taxonomy()`, `doc()` · `backlinks`, `related` · [metadata filters](metadata.md) |
-| Both phases | `dir()` · `entries`, `dirtree`, `filter_in_dir`, `filter_by_id_path`, `omit_docs` · text filters · URL filters |
+| Template only | `collection()`, `all()`, `taxonomy()`, `doc()` · `backlinks`, `related`, `alternates` · [metadata filters](metadata.md) |
+| Both phases | `dir()` · `entries`, `dirtree`, `filter_in_dir`, `filter_by_id`, `omit_docs` · text filters · URL filters |
 
 ## Variables
 
 What is in scope depends on what is rendering:
 
-| Variable | Document (body & layout) | Collection archive | Taxonomy archive |
-|----------|--------------------------|--------------------|------------------|
-| `page` | the document | synthesized† | synthesized† |
-| `site` | ✓ | ✓ | ✓ |
-| `data` | ✓ | ✓ | ✓ |
-| `pagination` | — | ✓ | ✓ |
-| `term` | — | — | ✓ (`{slug, text}`) |
+| Variable | Document (body & layout) | Collection archive | Taxonomy archive | Doc archive |
+|----------|--------------------------|--------------------|------------------|-------------|
+| `page` | the document | synthesized† | synthesized† | synthesized† |
+| `site` | ✓ | ✓ | ✓ | ✓ |
+| `data` | ✓ | ✓ | ✓ | ✓ |
+| `pagination` | — | ✓ | ✓ | — |
+| `term` | — | — | ✓ (`{slug, text}`) | — |
 
 † An archive page's `page` is synthesized: `title` and `summary` are `""`,
-`date`/`updated` are the Unix epoch (don't render them), `id_path` equals the
-output path, and `page.data` holds the **archive's own frontmatter** (plus
-injected `pagination`/`term`). Docs returned by `collection()`, `all()`,
+`date`/`updated` are the Unix epoch (don't render them), `id` is
+`archive:` + the output path, and `page.data` holds the **archive's own frontmatter** (plus
+injected `pagination`/`term`). A [doc archive](archives.md#doc-archives) page
+instead copies its source doc's `title`, `summary`, `date`, `updated` and
+`terms`, and sets `page.canonical` to the source's `id`. Docs returned by `collection()`, `all()`,
 `backlinks`, `related`, and `pagination.items` have the same shape as a
 document's `page`.
 
@@ -61,12 +63,13 @@ document's `page`.
 | `page.summary` | Summary from frontmatter (`""` if unset). |
 | `page.content` | The rendered body (template phase). Pipe through `safe`. |
 | `page.date`, `page.updated` | Dates (frontmatter, falling back to file times). |
-| `page.id_path` | The document's source path — its canonical identity, used by `doc()`, `omit=`, and the URL filters. |
+| `page.id` | The document's source path — its canonical identity, used by `doc()`, `omit=`, and the URL filters. |
 | `page.output_path` | Where the doc renders, relative to `output_dir` (after `permalink:` expansion). |
 | `page.template` | The doc's `template:` frontmatter (unset when none). |
 | `page.draft` | The doc's own `draft:` flag (drafts only appear at all under `serve`/`watch`/`--drafts`). |
 | `page.terms` | Map of taxonomy → term slug → display text, e.g. `page.terms.tags`. |
-| `page.links` | `id_path`s this doc's wikilinks resolve to (the outbound half of `backlinks`). |
+| `page.links` | `id`s this doc's wikilinks resolve to (the outbound half of `backlinks`). |
+| `page.canonical` | The `id` of the doc this page is an alternate rendering of, or none. Set on [doc archive](archives.md#doc-archives) pages; the reverse is the [`alternates`](doc-list-filters.md#alternates--other-renderings-of-this-page) filter. |
 | `page.redirect_from` | The doc's `redirect_from:` list. |
 | `page.data` | The full frontmatter map — any custom key, e.g. `page.data.blurb`. |
 

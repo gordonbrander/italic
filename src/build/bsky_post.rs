@@ -34,7 +34,10 @@ pub fn run(index: &mut DocIndex) -> Result<()> {
 /// unit-testable.
 fn inject(index: &mut DocIndex, state: &State) {
     for (id, post) in &state.posts {
-        let Some(doc) = index.doc_mut(Path::new(id)) else {
+        let Ok(id) = crate::id::Id::parse(id) else {
+            continue;
+        };
+        let Some(doc) = index.doc_mut(&id) else {
             continue;
         };
         doc.data.insert(
@@ -49,12 +52,12 @@ mod tests {
     use super::*;
     use crate::atproto::state::PostRef;
     use crate::doc::Doc;
+    use crate::id::Id;
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
 
     fn doc(id: &str) -> Doc {
         Doc {
-            id_path: PathBuf::from(id),
+            id: Id::content(id),
             ..Doc::default()
         }
     }
@@ -79,12 +82,15 @@ mod tests {
                 },
             );
         }
-        State { version: 1, posts }
+        State {
+            version: state::VERSION,
+            posts,
+        }
     }
 
     fn uri_of<'a>(index: &'a DocIndex, id: &str) -> Option<&'a str> {
         index
-            .doc(Path::new(id))
+            .doc(&Id::content(id))
             .unwrap()
             .data
             .get(DATA_KEY)

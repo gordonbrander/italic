@@ -32,20 +32,20 @@ only. Move that logic into the layout. See
 ### A URL filter got a path that isn't a document
 
 ```text
-permalink filter: no doc with id_path `<path>`
+permalink filter: no doc with id `<path>`
 ```
 
-(Same for `link`.) These filters resolve real documents' `id_path`s. For static
+(Same for `link`.) These filters resolve real documents' `id`s. For static
 assets use `relative_url`/`absolute_url`, which prefix any path without a
-lookup. For docs, check the `id_path` spelling (it is the source path, e.g.
-`posts/hello.md`).
+lookup. For docs, check the `id` spelling (it is the source path, e.g.
+`posts/hello.md` or `content:posts/hello.md`).
 
 ### Missing variables, unknown names
 
 A missing variable is an error — guard optional values with `{% if %}`
 (`pagination.prev_url`, a `doc(...)` lookup, custom `page.data` keys) or a
 fallback (`{{ page.data.blurb or "" }}`). An unknown filter, function, or
-component fails the whole build when templates load. `doc(id_path=...)`
+component fails the whole build when templates load. `doc(id=...)`
 returns none for unknown paths (guard it); `collection(name="typo")` returns
 an empty list, not an error.
 
@@ -65,7 +65,7 @@ block is not an error — the file just has no frontmatter.)
 ```text
 query: unknown key `<key>` (allowed: path, order_by, sort, omit)
 query: `limit` is no longer a collection key — use the `collection()` filter's `limit=` argument, or an archive's `limit:`
-related: `limit` is no longer a config key — pass it to the filter instead, e.g. `page.id_path | related(limit=5)`
+related: `limit` is no longer a config key — pass it to the filter instead, e.g. `page.id | related(limit=5)`
 related: unknown key `<key>` (allowed: weights)
 ```
 
@@ -79,9 +79,11 @@ sitemap: `<name>` does not name a collection (declare it under `collections:`)
 declared collections — `all` always counts.
 
 ```text
-archive `<path>` missing required `kind` field (collection|taxonomy)
+archive `<path>` missing required `kind` field (collection|taxonomy|doc)
 archive `<path>` missing required `permalink` field
-archive `<path>` has unknown kind `<kind>` (expected collection|taxonomy)
+archive `<path>` has unknown kind `<kind>` (expected collection|taxonomy|doc)
+archive `<path>`: `per_page` is not valid on `kind: doc`, which emits one page per doc
+archive `<path>`: `query` is not valid on `kind: doc`; define the filtered collection in config.yaml instead
 ```
 
 Every file in `archives/` needs `kind:` and `permalink:` frontmatter. See
