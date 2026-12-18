@@ -14,10 +14,11 @@
 //! 5. [`classify::taxonomies`] — bucket taxonomy terms (post-markup). The index
 //!    is now fully classified; it is frozen into an `Arc` for the rest.
 //! 6. [`archive`] ║ — run `archives/` over the frozen index, returning view pages.
-//!    Each is then inserted into the index under an `archive:` id and the index
-//!    re-classified, so templates can look archive pages up like any doc.
-//!    Queries and taxonomies stay `content:`-only unless a `path` names the
-//!    `archive:` scheme, so listings don't change.
+//!    Each is then inserted into the index under an `archive:` id, and collections
+//!    and canonicals are rebuilt, so templates can look archive pages up like any doc.
+//!    Queries match `content:` unless a `path` names the `archive:` scheme;
+//!    taxonomies and backlinks were built before archive pages joined, so they
+//!    hold `content:` docs only.
 //! 7. [`template`] ║ — render every doc in the index (authored and archive)
 //!    into final output, producing [`Output`]s.
 //! 8. [`redirect`] ║ — emit a client-side redirect stub for each doc
@@ -107,8 +108,12 @@ pub fn run(include_drafts: bool) -> Result<()> {
     let (config, site_data, index) = build_index(include_drafts)?;
     // Archives read the frozen index and emit view pages.
     let archive_docs = archive::run(&config, &site_data, &index)?;
-    // Add them to the index (now sole owner again) and re-classify, so
-    // templates can find archive pages by id or an `archive:` query.
+    // Add them to the index (now sole owner again) and rebuild collections (an
+    // `archive:` query may name them) and canonicals. Taxonomies and backlinks
+    // are deliberately not rebuilt: built before archive pages joined, they
+    // hold `content:` docs only.
+    // ponytail: to index archive pages there, rebuild them here and give the
+    // `taxonomy`/`backlinks` lookups a scheme filter like a query's `path`.
     let mut index = Arc::try_unwrap(index)
         .map_err(|_| anyhow::anyhow!("doc index still shared after the archive phase"))?;
     for doc in archive_docs {
@@ -119,8 +124,6 @@ pub fn run(include_drafts: bool) -> Result<()> {
         index.insert(doc);
     }
     classify::collections(&config, &mut index);
-    classify::taxonomies(&config, &mut index);
-    classify::backlinks(&mut index);
     classify::canonicals(&mut index);
     let index = Arc::new(index);
     // Render every doc into output. Redirect stubs are appended after, so a

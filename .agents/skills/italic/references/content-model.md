@@ -53,8 +53,9 @@ Archive templates in `archives/` generate *view pages* — paginated listings,
 feeds, sitemaps — from collections and taxonomies. View pages join the index
 under the `archive:` scheme (`archive:<output path>`), so `doc(id=…)` and the
 URL filters find them, but listings don't: collections match `content:` unless
-their `path` names `archive:`, and taxonomies only ever hold `content:` docs, so
-a tag page can't tag itself. See [Archives](archives.md#how-archives-fit-the-pipeline).
+their `path` names `archive:`, and taxonomies and backlinks only ever hold
+`content:` docs, so a tag page can't tag itself and an archive body's wikilinks
+aren't counted as backlinks. See [Archives](archives.md#how-archives-fit-the-pipeline).
 
 ## See also
 

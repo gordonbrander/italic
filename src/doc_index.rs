@@ -172,9 +172,7 @@ impl DocIndex {
     }
 
     /// Generic taxonomy builder. `term_fn` returns the term slugs a doc belongs
-    /// under; the doc's `id` is pushed onto each term's collection. Only
-    /// `content:` docs are classified — archive pages never show up in a
-    /// taxonomy, the same default a query applies. Each
+    /// under; the doc's `id` is pushed onto each term's collection. Each
     /// collection is then ordered deterministically (date desc, `id`
     /// tiebreak) to match the default query order rather than raw `id`
     /// order.
@@ -184,9 +182,6 @@ impl DocIndex {
     {
         let mut taxonomy: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         for doc in self.docs.values() {
-            if doc.id.scheme != Scheme::Content {
-                continue;
-            }
             for term in term_fn(doc) {
                 taxonomy.entry(term).or_default().push(doc.id.clone());
             }
@@ -560,21 +555,6 @@ mod tests {
             .collect();
         assert_eq!(ids, ["archive:a.json", "archive:a.txt"]);
         assert!(idx.alternates(&Id::archive("a.json")).is_empty());
-    }
-
-    #[test]
-    fn define_taxonomies_skips_archive_docs() {
-        let mut page = doc("a.md", "A", "2025-01-01");
-        page.terms
-            .entry("tags".into())
-            .or_default()
-            .insert("rust".into(), "rust".into());
-        let mut generated = page.clone();
-        generated.id = Id::archive("a.json");
-        let mut idx = index(vec![page, generated]);
-        idx.define_taxonomies(&["tags".to_string()]);
-        let tags = idx.get_taxonomy("tags").unwrap();
-        assert_eq!(tags.get("rust").unwrap(), &vec![Id::content("a.md")]);
     }
 
     #[test]
