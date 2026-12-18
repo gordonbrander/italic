@@ -1349,6 +1349,7 @@ dependencies = [
  "hyper-util",
  "insta",
  "notify-debouncer-mini",
+ "rand",
  "rayon",
  "serde",
  "serde_json",
