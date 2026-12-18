@@ -23,8 +23,9 @@ index the previous stage left behind. Knowing the order explains most
    outgoing links.
 5. **Classify taxonomies and backlinks** — taxonomy terms are bucketed *after*
    markup (the hashtag pass can add terms), and the wikilink graph is inverted
-   into backlinks. The index is now complete and is **frozen** — nothing
-   mutates it from here on.
+   into backlinks. Then every page's [similarity vector](similarity.md) is
+   built from its rendered text, terms and links. The index is now complete
+   and is **frozen** — nothing mutates it from here on.
 6. **Archives** *(parallel)* — templates in `archives/` run over the frozen
    index, emitting view pages (paginated listings, feeds, sitemaps). Archives
    read only the classification of source content, never each other's output,

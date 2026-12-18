@@ -1,7 +1,8 @@
 //! Options + rarity-weighting seam for the `related` doc-similarity query. The
-//! scorer itself lives on [`DocIndex::related`](crate::doc_index::DocIndex::related)
-//! because it reads the inverted taxonomy and link indices; this module owns the
-//! `Related` options struct and the `idf` seam that shapes scoring.
+//! scores come from [`SimilarityIndex`](crate::similarity::SimilarityIndex)
+//! (ranked by [`DocIndex::related`](crate::doc_index::DocIndex::related)); this
+//! module owns the `Related` options, the reserved namespace names, and the
+//! `idf` seam that weights features.
 
 /// The reserved namespace name for the link graph. As a `related` weight key it
 /// scores by the **whole, undirected wikilink graph** — not just backlinks. Two
@@ -19,12 +20,19 @@
 /// name is reserved for the graph.
 pub const LINKS: &str = "links";
 
+/// The reserved namespace name for a doc's own words: its title, summary and
+/// body, TF-IDF weighted (see [`crate::similarity`]). Like [`LINKS`], a site may
+/// declare a taxonomy literally named `text`, but `related` weights can't
+/// address it.
+pub const TEXT: &str = "text";
+
 /// Per-query options for `related`.
 #[derive(Debug, Clone, Default)]
 pub struct Related {
-    /// `(namespace, weight)` pairs. A namespace is either a taxonomy name —
-    /// whose shared term slugs drive overlap — or the special [`LINKS`]
-    /// namespace. Config order; an unknown namespace contributes nothing.
+    /// `(namespace, weight)` pairs. A namespace is a taxonomy name (shared term
+    /// slugs), [`LINKS`] (the link graph), or [`TEXT`] (the doc's words). Each
+    /// weight is that signal's share of the score (`w / Σw`); an unknown
+    /// namespace contributes nothing.
     pub weights: Vec<(String, f64)>,
     /// Docs to exclude from the result (besides the query doc itself, which is
     /// always excluded). Applied before `limit`.

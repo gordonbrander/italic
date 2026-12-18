@@ -12,6 +12,7 @@ pub mod id;
 pub mod permalink;
 pub mod query;
 pub mod related;
+pub mod similarity;
 pub mod site_data;
 pub mod slug;
 pub mod taxonomy;

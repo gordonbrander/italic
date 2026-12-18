@@ -92,6 +92,8 @@ pub fn build_index(include_drafts: bool) -> Result<(Config, SiteData, Arc<DocInd
     // once and share it by `Arc`.
     index.define_taxonomies(&config.taxonomies);
     index.index_backlinks();
+    // Similarity vectors read rendered text, terms and links, so they come last.
+    index.index_similarity(&config.lang);
     // Derive published docs' AT-URIs (for the standard.site `<link>` proof) before
     // the index freezes. Gated on `atproto.verification`; a no-op without the
     // `ITALIC_ATPROTO_DID` + `site.url` derivation inputs.

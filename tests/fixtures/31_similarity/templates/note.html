@@ -1,0 +1,4 @@
+keywords: {{ page.id | keywords(limit=3) | join(sep=", ") }}
+related: {% for r in page.id | related(limit=2) %}{{ r.title }}; {% endfor %}
+similarity to Compost: {{ page.id | similarity(to="compost.md") | round(precision=2) }}
+lsa dims: {{ page.id | lsa_embedding(dims=2) | length }}
