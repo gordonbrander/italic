@@ -46,6 +46,10 @@ pub struct Doc {
     pub redirect_from: Vec<String>,
     pub data: Mapping,
     pub links: Vec<Id>,
+    /// The doc this one is an alternate rendering of (e.g. a `kind: doc`
+    /// archive's JSON twin points at its source note). `None` for authored
+    /// docs. The reverse direction is [`DocIndex::alternates`](crate::doc_index::DocIndex::alternates).
+    pub canonical: Option<Id>,
 }
 
 /// Read-only projection of `Doc` used as the frozen index view during the
@@ -120,6 +124,7 @@ impl Default for Doc {
             redirect_from: Vec::new(),
             data: Mapping::new(),
             links: Vec::new(),
+            canonical: None,
         }
     }
 }

@@ -121,6 +121,7 @@ pub fn run(include_drafts: bool) -> Result<()> {
     classify::collections(&config, &mut index);
     classify::taxonomies(&config, &mut index);
     classify::backlinks(&mut index);
+    classify::canonicals(&mut index);
     let index = Arc::new(index);
     // Render every doc into output. Redirect stubs are appended after, so a
     // real page always wins a path collision (write::run is first-writer-wins).

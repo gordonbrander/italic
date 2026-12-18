@@ -31,6 +31,11 @@ pub fn taxonomies(config: &Config, index: &mut DocIndex) {
     index.define_taxonomies(&config.taxonomies);
 }
 
+/// Invert every doc's `canonical` into the map the `alternates` filter reads.
+pub fn canonicals(index: &mut DocIndex) {
+    index.define_canonicals();
+}
+
 /// Invert `doc.links` into the cached backlink graph that the `backlinks` and
 /// `related` template filters read.
 pub fn backlinks(index: &mut DocIndex) {

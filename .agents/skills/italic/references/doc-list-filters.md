@@ -1,7 +1,7 @@
 # Doc-list filters — sorting, scoping, and pruning lists of docs
 
-`backlinks` and `related` read the link graph, so they are **template-phase
-only**; the rest work in both phases (see
+`backlinks`, `related`, and `alternates` read the doc index, so they are
+**template-phase only**; the rest work in both phases (see
 [context](template-context.md#the-two-phases)).
 
 ## `backlinks` — pages that link to this one
@@ -36,6 +36,18 @@ excluded from its own results; ties break by `date` descending, then
 ```jinja
 {% for doc in page.id | related(limit=5) %}
   <li><a href="{{ doc.id | link }}">{{ doc.title }}</a></li>
+{% endfor %}
+```
+
+## `alternates` — other renderings of this page
+
+Pipe an `id`; returns the docs whose [`page.canonical`](template-context.md)
+is that id, sorted by `id`. A [doc archive](archives.md#doc-archives)
+sets `canonical` on every page it emits, so a note can link its JSON twin:
+
+```jinja
+{% for alt in page.id | alternates %}
+  <link rel="alternate" href="{{ alt.id | link }}">
 {% endfor %}
 ```
 

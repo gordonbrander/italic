@@ -31,7 +31,7 @@ Tera runs twice per build ([why](build-pipeline.md#consequences-worth-knowing)):
 
 | Phase | Names |
 |-------|-------|
-| Template only | `collection()`, `all()`, `taxonomy()`, `doc()` · `backlinks`, `related` · [metadata filters](metadata.md) |
+| Template only | `collection()`, `all()`, `taxonomy()`, `doc()` · `backlinks`, `related`, `alternates` · [metadata filters](metadata.md) |
 | Both phases | `dir()` · `entries`, `dirtree`, `filter_in_dir`, `filter_by_id`, `omit_docs` · text filters · URL filters |
 
 ## Variables
@@ -68,6 +68,7 @@ document's `page`.
 | `page.draft` | The doc's own `draft:` flag (drafts only appear at all under `serve`/`watch`/`--drafts`). |
 | `page.terms` | Map of taxonomy → term slug → display text, e.g. `page.terms.tags`. |
 | `page.links` | `id`s this doc's wikilinks resolve to (the outbound half of `backlinks`). |
+| `page.canonical` | The `id` of the doc this page is an alternate rendering of, or none. Set on [doc archive](archives.md#doc-archives) pages; the reverse is the [`alternates`](doc-list-filters.md#alternates--other-renderings-of-this-page) filter. |
 | `page.redirect_from` | The doc's `redirect_from:` list. |
 | `page.data` | The full frontmatter map — any custom key, e.g. `page.data.blurb`. |
 

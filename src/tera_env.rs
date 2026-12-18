@@ -10,6 +10,7 @@
 //! listings.
 
 mod all;
+mod alternates;
 mod backlinks;
 mod collection;
 mod dir;
@@ -141,6 +142,7 @@ pub fn build_template_env(config: &Config, index: Arc<DocIndex>) -> Result<Tera>
     doc::register(&mut env, index.clone());
     taxonomy::register(&mut env, index.clone());
     backlinks::register(&mut env, index.clone());
+    alternates::register(&mut env, index.clone());
     related::register(&mut env, index.clone(), config.related.clone());
     // URL filters resolve `id` -> URL through the shared `DocIndex` (O(1)),
     // not a cloned `DocMeta` vec.
@@ -229,6 +231,7 @@ fn register_contrib(env: &mut Tera) {
 /// Template-phase-only function/filter names, stubbed on the markup env.
 const TEMPLATE_ONLY_FUNCTIONS: &[&str] = &["all", "collection", "doc", "taxonomy"];
 const TEMPLATE_ONLY_FILTERS: &[&str] = &[
+    "alternates",
     "backlinks",
     "related",
     "metadata",
@@ -561,6 +564,19 @@ mod tests {
         let out = env
             .render_str(
                 "{{ 'missing.md' | backlinks | length }}",
+                &tera::Context::new(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(out, "0");
+    }
+
+    #[test]
+    fn template_env_registers_alternates() {
+        let env = build_template_env(&cfg_without_templates(), empty_snapshot()).unwrap();
+        let out = env
+            .render_str(
+                "{{ 'missing.md' | alternates | length }}",
                 &tera::Context::new(),
                 false,
             )

@@ -42,6 +42,9 @@ pub struct DocIndex {
     /// after markup populates `doc.links`. Lets [`list_backlinks`] answer in O(1)
     /// instead of scanning every doc, and is the candidate source for `related`.
     backlinks: HashMap<Id, Vec<Id>>,
+    /// Reverse of every doc's `canonical`: `canonical id -> ids of its
+    /// alternates`. Built by [`define_canonicals`](Self::define_canonicals).
+    canonicals: HashMap<Id, Vec<Id>>,
     /// Co-located media files: `content/`-relative paths of every non-content
     /// file (anything that isn't `.md`/`.html`/`.yaml`) found during [`read`].
     /// They are never docs — the markup phase resolves `![](…)`/`![[…]]`
@@ -221,6 +224,36 @@ impl DocIndex {
             }
         }
         self.backlinks = backlinks;
+    }
+
+    // --- canonicals -------------------------------------------------------
+
+    /// Build the reverse `canonical` map. Each list is sorted by id, so
+    /// [`alternates`](Self::alternates) is deterministic.
+    pub fn define_canonicals(&mut self) {
+        let mut canonicals: HashMap<Id, Vec<Id>> = HashMap::new();
+        for doc in self.docs.values() {
+            if let Some(canonical) = &doc.canonical {
+                canonicals
+                    .entry(canonical.clone())
+                    .or_default()
+                    .push(doc.id.clone());
+            }
+        }
+        for ids in canonicals.values_mut() {
+            ids.sort();
+        }
+        self.canonicals = canonicals;
+    }
+
+    /// Docs whose `canonical` is `id` (its alternate renderings), sorted by id.
+    pub fn alternates(&self, id: &Id) -> Vec<&Doc> {
+        self.canonicals
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|alt| self.docs.get(alt))
+            .collect()
     }
 
     /// Docs that link to `target`, ordered and filtered per `opts`. Reads the
@@ -508,6 +541,25 @@ mod tests {
             &vec![Id::content("b.md"), Id::content("a.md")]
         );
         assert_eq!(tags.get("go").unwrap(), &vec![Id::content("b.md")]);
+    }
+
+    #[test]
+    fn alternates_reverse_canonical() {
+        let note = doc("a.md", "A", "2025-01-01");
+        let mut json = doc("x", "J", "2025-01-01");
+        json.id = Id::archive("a.json");
+        json.canonical = Some(note.id.clone());
+        let mut txt = json.clone();
+        txt.id = Id::archive("a.txt");
+        let mut idx = index(vec![note, txt, json]);
+        idx.define_canonicals();
+        let ids: Vec<String> = idx
+            .alternates(&Id::content("a.md"))
+            .iter()
+            .map(|d| d.id.to_string())
+            .collect();
+        assert_eq!(ids, ["archive:a.json", "archive:a.txt"]);
+        assert!(idx.alternates(&Id::archive("a.json")).is_empty());
     }
 
     #[test]
