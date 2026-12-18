@@ -6,15 +6,17 @@
 //! - **collection** — paginate the named collection into list pages.
 //! - **taxonomy** — one (optionally paginated) archive page per term.
 //! - **doc** — one page per doc in the named collection (e.g. a JSON twin of
-//!   each note), with that doc exposed as `source`.
+//!   each note). Each page copies its source doc's title, summary, dates and
+//!   terms, and sets `canonical` to the source's id.
 //!
 //! Archives read only the *frozen classification* (an `Arc<DocIndex>` of source
 //! docs built by [`crate::build::classify`]); they never read each other's
 //! output, so there is no ordering between them and the phase runs as a Rayon
 //! sink. The page-1 URL is the archive's `permalink` verbatim; pages ≥2 get a
 //! `page/N/` segment (see [`crate::permalink::paginate_pattern`]). Emitted pages
-//! are appended to the live index but are *not* re-classified — generated pages
-//! never appear in `collection()`/`taxonomy()`.
+//! are then inserted into the index under `archive:` ids (see [`crate::build`]);
+//! they stay out of `collection()`/`taxonomy()` unless a collection's `path`
+//! names the `archive:` scheme.
 
 mod builtin;
 
@@ -63,8 +65,8 @@ pub struct Archive {
 }
 
 /// The archive kinds, each naming a classification defined in config. `Doc`
-/// emits one view page per doc in the named collection, exposing that doc to
-/// the body/template as `source`.
+/// emits one view page per doc in the named collection, pointing back at it
+/// through `canonical`.
 pub enum ArchiveKind {
     Collection { collection: String },
     Taxonomy { taxonomy: String },
@@ -426,8 +428,10 @@ fn paginate(
 }
 
 /// `kind: doc`: one view page per source doc. The permalink's `:slug`/`:yyyy`/
-/// `:mm`/`:dd` expand against the source doc, and the doc itself is exposed as
-/// `source` (alongside the synthesized `page`, as `term` is for taxonomies).
+/// `:mm`/`:dd` expand against the source doc. The page inherits the source's
+/// final `title`, `summary`, `date`, `updated` and `terms` (post-defaults,
+/// post-markup) and sets `canonical` to the source's id; templates reach the
+/// rest of the source with `doc(id=page.canonical)`.
 fn per_doc(
     env: &MarkupEnv,
     site_data: &SiteData,
@@ -443,12 +447,13 @@ fn per_doc(
         .map(|source| {
             let output_path =
                 permalink::expand(&archive.permalink, source.id.path(), &source.date, None);
-            let mut data = archive.data.clone();
-            data.insert(
-                Value::String("source".into()),
-                serde_yaml_ng::to_value(source).context("serializing source context")?,
-            );
-            let mut doc = view_page(archive, output_path, data);
+            let mut doc = view_page(archive, output_path, archive.data.clone());
+            doc.title = source.title.clone();
+            doc.summary = source.summary.clone();
+            doc.date = source.date;
+            doc.updated = source.updated;
+            doc.terms = source.terms.clone();
+            doc.canonical = Some(source.id.clone());
             markup::render(env, site_data, &mut doc)?;
             Ok(doc)
         })
@@ -457,7 +462,7 @@ fn per_doc(
 
 /// The synthesized `page` for an archive-emitted view page: identity is its
 /// output path, the body is the archive's, and `data` carries the archive's
-/// frontmatter plus the injected context (`pagination`, `term`, `source`).
+/// frontmatter plus the injected context (`pagination`, `term`).
 fn view_page(archive: &Archive, output_path: PathBuf, data: Mapping) -> Doc {
     Doc {
         id: Id::archive(output_path.clone()),

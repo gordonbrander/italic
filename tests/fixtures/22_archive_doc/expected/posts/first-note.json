@@ -1,1 +1,1 @@
-{"label": "note-json", "title": "First Note", "url": "https://example.com/posts/first-note.html", "out": "posts/first-note.json", "backlinks": [], "html": "<p>Hello <a class=\"wikilink\" href=\"/posts/second-note.html\">Second Note</a>.</p>\n"}
+{"label": "note-json", "title": "First Note", "canonical": "content:posts/first-note.md", "url": "https://example.com/posts/first-note.html", "out": "posts/first-note.json", "tags": {"alpha":"alpha"}, "backlinks": [], "html": "<p>Hello <a class=\"wikilink\" href=\"/posts/second-note.html\">Second Note</a>.</p>\n"}

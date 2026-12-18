@@ -7,6 +7,12 @@ collections:
     order_by: date
     sort: desc
 
+taxonomies: [tags]
+
+defaults:
+  posts:
+    template: post.html
+
 # Keep this fixture focused: auto-generated sitemap/feed are tested separately.
 sitemap:
 feed: []

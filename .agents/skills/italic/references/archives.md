@@ -51,8 +51,9 @@ permalink: /tags/:term/
 
 `kind: doc` emits **one page per doc** in a named collection — another format
 of each doc, like a JSON twin of every note. `:slug`, `:yyyy`, `:mm` and `:dd`
-in the permalink expand against that doc (its file stem and date), and the doc
-is exposed as `source`:
+in the permalink expand against that doc (its file stem and date). Each page
+copies the doc's `title`, `summary`, `date`, `updated` and `terms`, and sets
+`page.canonical` to the doc's `id`:
 
 ```yaml
 ---
@@ -65,25 +66,39 @@ template: note.json
 
 ```text
 {# templates/note.json #}
+{% set note = doc(id=page.canonical) %}
 {
-  "title": {{ source.title | json_encode() }},
-  "url": {{ source.id | permalink | json_encode() }},
-  "html": {{ source.content | json_encode() }}
+  "title": {{ page.title | json_encode() }},
+  "url": {{ page.canonical | permalink | json_encode() }},
+  "html": {{ note.content | json_encode() }}
 }
 ```
 
-`source` is the doc this page is generated from — the same shape as a
-document's own `page`. `page` stays the synthesized view page being emitted,
-as on every archive: `page.output_path` is the JSON file, and `page.data`
-holds the archive's frontmatter.
+`page` is the page being emitted: `page.output_path` is the JSON file,
+`page.id` is `archive:notes/<slug>.json`, and `page.data` holds the archive's
+frontmatter. Reach the rest of the source doc (its rendered `content`, its
+`page.data`) with `doc(id=page.canonical)` — a template-phase function, so do
+it in the `template:`, not the archive body. `page.canonical | permalink` works
+in both.
+
+Going the other way, the source doc's layout can link its alternates with the
+[`alternates`](doc-list-filters.md#alternates--other-renderings-of-this-page)
+filter:
+
+```jinja
+{% for alt in page.id | alternates %}
+  <link rel="alternate" href="{{ alt.id | link }}">
+{% endfor %}
+```
 
 `limit:` caps how many docs get a page (in the collection's order). `per_page:`
 and `query:` are errors here: there is nothing to paginate, and filtering
 belongs in the collection's own definition in `config.yaml`.
 
-Listing filters such as `backlinks` and `related` only work in templates, not
-in an archive body (which renders in the [markup phase](build-pipeline.md)), so
-put anything that uses them in the `template:`.
+`doc()` and listing filters such as `backlinks` and `related` only work in
+templates, not in an archive body (which renders in the
+[markup phase](build-pipeline.md)), so put anything that uses them in the
+`template:`.
 
 ## Scoping a taxonomy archive with `query:`
 

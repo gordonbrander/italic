@@ -52,9 +52,6 @@ fn render(env: &Tera, site_data: &SiteData, doc: &Doc) -> Result<Output> {
     if let Some(term) = doc.data.get("term") {
         ctx.insert("term", term);
     }
-    if let Some(source) = doc.data.get("source") {
-        ctx.insert("source", source);
-    }
     let content = env
         .render(template_name, &ctx)
         .with_context(|| format!("rendering template `{}` for {}", template_name, doc.id))?;

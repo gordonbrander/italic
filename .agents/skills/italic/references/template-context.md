@@ -45,12 +45,13 @@ What is in scope depends on what is rendering:
 | `data` | ✓ | ✓ | ✓ | ✓ |
 | `pagination` | — | ✓ | ✓ | — |
 | `term` | — | — | ✓ (`{slug, text}`) | — |
-| `source` | — | — | — | ✓ the doc this page is generated from (same shape as a document's `page`) |
 
 † An archive page's `page` is synthesized: `title` and `summary` are `""`,
 `date`/`updated` are the Unix epoch (don't render them), `id` is
 `archive:` + the output path, and `page.data` holds the **archive's own frontmatter** (plus
-injected `pagination`/`term`/`source`). Docs returned by `collection()`, `all()`,
+injected `pagination`/`term`). A [doc archive](archives.md#doc-archives) page
+instead copies its source doc's `title`, `summary`, `date`, `updated` and
+`terms`, and sets `page.canonical` to the source's `id`. Docs returned by `collection()`, `all()`,
 `backlinks`, `related`, and `pagination.items` have the same shape as a
 document's `page`.
 

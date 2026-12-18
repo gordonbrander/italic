@@ -1,0 +1,2 @@
+{% for alt in page.id | alternates %}<link rel="alternate" href="{{ alt.id | link }}">{% endfor %}
+{{ page.content | safe }}
