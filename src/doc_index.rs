@@ -332,9 +332,17 @@ impl DocIndex {
     /// break by `date` desc then `id` asc, matching the other listings. An
     /// unknown `post` yields an empty `Vec`.
     pub fn related(&self, post: &Id, opts: &Related) -> Vec<&Doc> {
-        let mut ranked: Vec<(&Doc, f64)> = self
-            .similarity
-            .scores(post, &opts.weights)
+        // The cached top list suffices when it's longer than what the caller
+        // can keep after dropping itself and its omissions.
+        let fits = opts
+            .limit
+            .is_some_and(|l| l + opts.omit.len() < crate::similarity::TOP);
+        let scored = if fits {
+            self.similarity.top(post, &opts.weights)
+        } else {
+            self.similarity.scores(post, &opts.weights)
+        };
+        let mut ranked: Vec<(&Doc, f64)> = scored
             .into_iter()
             .filter(|(id, _)| *id != post && !opts.omit.contains(id))
             .filter_map(|(id, score)| self.docs.get(id).map(|doc| (doc, score)))
@@ -884,6 +892,50 @@ mod tests {
             &weights(&[("tags", 1.0), (LINKS, 1.0)]),
         );
         assert!(results.is_empty());
+    }
+
+    #[test]
+    fn related_cached_top_agrees_with_full_ranking() {
+        // More docs than the cache keeps, with many ties: limited calls (cached
+        // top list) must match the full ranking truncated, omits included.
+        let mut docs = vec![with_tags(doc("p.md", "P", "2025-01-01"), &["a", "b"])];
+        for i in 0..100 {
+            let tags: &[&str] = if i % 3 == 0 { &["a", "b"] } else { &["a"] };
+            let date = format!("2025-02-{:02}", i % 28 + 1);
+            docs.push(with_tags(
+                doc(&format!("d{i:03}.md"), &format!("D{i}"), &date),
+                tags,
+            ));
+        }
+        let index = related_index(docs);
+        let full = index.related(&Id::content("p.md"), &weights(&[("tags", 1.0)]));
+        assert_eq!(full.len(), 100);
+        for limit in [1, 5, 40, 63, 64, 90] {
+            let got = index.related(
+                &Id::content("p.md"),
+                &Related {
+                    limit: Some(limit),
+                    ..weights(&[("tags", 1.0)])
+                },
+            );
+            assert_eq!(titles(&got), titles(&full[..limit]), "limit {limit}");
+        }
+        let omit = vec![full[0].id.clone(), full[2].id.clone()];
+        let got = index.related(
+            &Id::content("p.md"),
+            &Related {
+                limit: Some(10),
+                omit: omit.clone(),
+                ..weights(&[("tags", 1.0)])
+            },
+        );
+        let want: Vec<&Doc> = full
+            .iter()
+            .copied()
+            .filter(|d| !omit.contains(&d.id))
+            .take(10)
+            .collect();
+        assert_eq!(titles(&got), titles(&want));
     }
 
     #[test]

@@ -12,7 +12,8 @@
 //!   words, lowercased, words under 3 letters and numbers dropped, Snowball
 //!   stemmed in the doc's language (`lang:` front matter, else `site.lang`;
 //!   unknown languages are left unstemmed). No stopword list: inverse document
-//!   frequency already gives words found in nearly every doc almost no weight.
+//!   frequency already gives words found in nearly every doc almost no weight,
+//!   and on larger sites words in over half the docs are dropped ([`MAX_DF`]).
 //!   Weight `(1 + ln tf) · idf`.
 //! - **Taxonomies**: term slugs, weight `idf`. A tag and the same word in the
 //!   text are different features.
@@ -27,78 +28,107 @@ use crate::html::strip_tags;
 use crate::id::{Id, Scheme};
 use crate::related::{LINKS, TEXT, idf};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
+use rayon::prelude::*;
 use rust_stemmers::{Algorithm, Stemmer};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use unicode_segmentation::UnicodeSegmentation;
 
-const TITLE_BOOST: usize = 3;
-const SUMMARY_BOOST: usize = 2;
+const TITLE_BOOST: u32 = 3;
+const SUMMARY_BOOST: u32 = 2;
 /// Most LSA dimensions served; caps the dense `features × dims` work matrix.
 const MAX_DIMS: usize = 128;
+/// Common-word cutoff: a word in more than this share of docs is dropped from
+/// the text block (like scikit-learn's `max_df`). Such words carry little weight
+/// (IDF ≤ ln 3) but dominate the work of scoring. Only applied once a site has
+/// [`MAX_DF_MIN_DOCS`] docs, so small sites keep every word.
+const MAX_DF: f64 = 0.5;
+const MAX_DF_MIN_DOCS: usize = 50;
 
 /// Sparse vector: `(feature, weight)` sorted by feature.
-type Sparse = Vec<(u32, f64)>;
+type Sparse = Vec<(u32, f32)>;
 
 #[derive(Clone, Default)]
 struct Block {
     /// Per doc (by position), L2-normalized; empty when the doc has no features.
     vectors: Vec<Sparse>,
     /// Per feature: `(doc, weight)`, for candidate scoring.
-    postings: Vec<Vec<(u32, f64)>>,
+    postings: Vec<Vec<(u32, f32)>>,
 }
 
 impl Block {
-    /// Build from per-doc raw features (`name -> tf`): weight
-    /// `(1 + ln tf) · idf(df, n)`, normalize, invert. Returns the block and
-    /// its sorted feature names (feature id = index).
-    fn build(docs: Vec<BTreeMap<String, usize>>) -> (Block, Vec<String>) {
+    /// Build from per-doc raw features `(feature, tf)` (ids `< features`):
+    /// weight `(1 + ln tf) · idf(df, n)`, normalize, invert. Features in more
+    /// than `max_df` docs are dropped.
+    fn build(docs: &[Vec<(u32, u32)>], features: usize, max_df: Option<usize>) -> Block {
         let n = docs.len();
-        let names: Vec<String> = docs
-            .iter()
-            .flat_map(|d| d.keys().cloned())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let ids: HashMap<&str, u32> = names
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.as_str(), i as u32))
-            .collect();
-        let mut df = vec![0usize; names.len()];
-        for d in &docs {
-            for k in d.keys() {
-                df[ids[k.as_str()] as usize] += 1;
+        let mut df = vec![0usize; features];
+        for d in docs {
+            for &(f, _) in d {
+                df[f as usize] += 1;
             }
         }
-        let mut postings = vec![Vec::new(); names.len()];
+        let mut postings = vec![Vec::new(); features];
         let vectors = docs
             .iter()
             .enumerate()
             .map(|(doc, d)| {
-                let mut v: Sparse = d
+                let raw: Vec<(u32, f64)> = d
                     .iter()
-                    .map(|(k, &tf)| {
-                        let f = ids[k.as_str()];
-                        (f, (1.0 + (tf as f64).ln()) * idf(df[f as usize], n))
-                    })
+                    .filter(|&&(f, _)| max_df.is_none_or(|m| df[f as usize] <= m))
+                    .map(|&(f, tf)| (f, (1.0 + (tf as f64).ln()) * idf(df[f as usize], n)))
                     .collect();
-                normalize(&mut v);
+                let norm = raw.iter().map(|(_, w)| w * w).sum::<f64>().sqrt();
+                let mut v: Sparse = raw
+                    .into_iter()
+                    .map(|(f, w)| (f, if norm > 0.0 { (w / norm) as f32 } else { 0.0 }))
+                    .collect();
+                v.sort_unstable_by_key(|&(f, _)| f);
                 for &(f, w) in &v {
                     postings[f as usize].push((doc as u32, w));
                 }
                 v
             })
             .collect();
-        (Block { vectors, postings }, names)
+        Block { vectors, postings }
     }
 }
 
-fn normalize(v: &mut Sparse) {
-    let norm = v.iter().map(|(_, w)| w * w).sum::<f64>().sqrt();
-    if norm > 0.0 {
-        v.iter_mut().for_each(|(_, w)| *w /= norm);
+/// Assigns `u32` ids to features in first-seen order.
+struct Interner<K> {
+    ids: HashMap<K, u32>,
+}
+
+impl<K> Default for Interner<K> {
+    fn default() -> Self {
+        Interner {
+            ids: HashMap::new(),
+        }
     }
+}
+
+impl<K: std::hash::Hash + Eq> Interner<K> {
+    fn id(&mut self, key: K) -> u32 {
+        let next = self.ids.len() as u32;
+        *self.ids.entry(key).or_insert(next)
+    }
+
+    fn len(&self) -> usize {
+        self.ids.len()
+    }
+}
+
+/// Per-doc raw features for one namespace, interned in doc order.
+fn features<'a, K: std::hash::Hash + Eq + 'a>(
+    docs: &[&'a Doc],
+    keys: impl Fn(&'a Doc) -> Vec<K>,
+) -> (Vec<Vec<(u32, u32)>>, usize) {
+    let mut interner = Interner::default();
+    let rows = docs
+        .iter()
+        .map(|d| keys(d).into_iter().map(|k| (interner.id(k), 1)).collect())
+        .collect();
+    (rows, interner.len())
 }
 
 fn dot(a: &Sparse, b: &Sparse) -> f64 {
@@ -108,7 +138,7 @@ fn dot(a: &Sparse, b: &Sparse) -> f64 {
             std::cmp::Ordering::Less => i += 1,
             std::cmp::Ordering::Greater => j += 1,
             std::cmp::Ordering::Equal => {
-                sum += a[i].1 * b[j].1;
+                sum += a[i].1 as f64 * b[j].1 as f64;
                 i += 1;
                 j += 1;
             }
@@ -164,12 +194,9 @@ fn plain_text(html: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Stemmed term counts for a doc, tallying each stem's surface forms.
-fn text_terms(
-    doc: &Doc,
-    site_lang: &str,
-    surfaces: &mut HashMap<String, HashMap<String, usize>>,
-) -> BTreeMap<String, usize> {
+/// A doc's distinct words as `(surface, stem, count)`, sorted by surface (so
+/// interning order is deterministic). Each distinct word is stemmed once.
+fn text_terms(doc: &Doc, site_lang: &str) -> Vec<(String, String, u32)> {
     let lang = doc
         .data
         .get("lang")
@@ -182,26 +209,33 @@ fn text_terms(
         (doc.summary.as_str(), SUMMARY_BOOST),
         (body.as_str(), 1),
     ];
-    let mut terms = BTreeMap::new();
+    let mut counts: HashMap<String, u32> = HashMap::new();
     for (text, boost) in parts {
         for word in words(text) {
+            *counts.entry(word).or_default() += boost;
+        }
+    }
+    let mut terms: Vec<(String, String, u32)> = counts
+        .into_iter()
+        .map(|(word, count)| {
             let stem = match &stemmer {
                 Some(s) => s.stem(&word).into_owned(),
                 None => word.clone(),
             };
-            *surfaces
-                .entry(stem.clone())
-                .or_default()
-                .entry(word)
-                .or_default() += boost;
-            *terms.entry(stem).or_default() += boost;
-        }
-    }
+            (word, stem, count)
+        })
+        .collect();
+    terms.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     terms
 }
 
 /// LSA results cached per `(dims, weights)`.
 type LsaCache = Mutex<HashMap<(usize, String), Arc<Vec<Vec<f64>>>>>;
+/// [`top`](SimilarityIndex::top) results cached per `(doc, weights)`.
+type TopCache = Mutex<HashMap<(u32, String), Arc<Vec<(u32, f64)>>>>;
+
+/// How many best matches [`SimilarityIndex::top`] keeps per doc.
+pub const TOP: usize = 64;
 
 /// Per-doc similarity vectors over the authored (`content:`) docs.
 #[derive(Clone, Default)]
@@ -214,6 +248,7 @@ pub struct SimilarityIndex {
     /// Text block feature -> the word to show for it (its most common surface form).
     words: Vec<String>,
     lsa: Arc<LsaCache>,
+    top: Arc<TopCache>,
 }
 
 impl SimilarityIndex {
@@ -232,53 +267,55 @@ impl SimilarityIndex {
             .enumerate()
             .map(|(i, id)| (id.clone(), i as u32))
             .collect();
+        let n = docs.len();
         let mut blocks = BTreeMap::new();
 
-        let mut surfaces = HashMap::new();
-        let text: Vec<_> = docs
-            .iter()
-            .map(|d| text_terms(d, lang, &mut surfaces))
-            .collect();
-        let (block, stems) = Block::build(text);
-        blocks.insert(TEXT.to_string(), block);
-        let words = stems
-            .iter()
-            .map(|stem| {
-                // Most frequent surface form; ties -> alphabetical.
-                let forms: BTreeMap<_, _> = surfaces[stem].iter().collect();
-                let mut best = (stem, 0);
-                for (form, &count) in forms {
-                    if count > best.1 {
-                        best = (form, count);
+        // Text: tokenize and stem in parallel, a chunk at a time (bounding the
+        // memory held in strings), then intern stems in doc order.
+        let mut stems = Interner::default();
+        let mut surfaces: Vec<HashMap<String, u32>> = Vec::new();
+        let mut rows: Vec<Vec<(u32, u32)>> = Vec::with_capacity(n);
+        for chunk in docs.chunks(256) {
+            let per_doc: Vec<_> = chunk.par_iter().map(|d| text_terms(d, lang)).collect();
+            for terms in per_doc {
+                let mut tf: HashMap<u32, u32> = HashMap::new();
+                for (word, stem, count) in terms {
+                    let f = stems.id(stem);
+                    if f as usize == surfaces.len() {
+                        surfaces.push(HashMap::new());
                     }
+                    *surfaces[f as usize].entry(word).or_default() += count;
+                    *tf.entry(f).or_default() += count;
                 }
-                best.0.clone()
+                rows.push(tf.into_iter().collect());
+            }
+        }
+        let max_df = (n >= MAX_DF_MIN_DOCS).then_some((n as f64 * MAX_DF) as usize);
+        blocks.insert(TEXT.to_string(), Block::build(&rows, stems.len(), max_df));
+        // Show each stem as its most frequent surface form; ties -> alphabetical.
+        let words = surfaces
+            .into_iter()
+            .map(|forms| {
+                forms
+                    .into_iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                    .map(|(form, _)| form)
+                    .unwrap_or_default()
             })
             .collect();
 
         for taxonomy in taxonomies {
-            let terms = docs
-                .iter()
-                .map(|d| {
-                    d.terms
-                        .get(taxonomy)
-                        .map(|t| t.keys().map(|slug| (slug.clone(), 1)).collect())
-                        .unwrap_or_default()
-                })
-                .collect();
-            blocks.insert(taxonomy.clone(), Block::build(terms).0);
+            let (rows, count) = features(&docs, |d| {
+                d.terms
+                    .get(taxonomy)
+                    .map(|t| t.keys().collect())
+                    .unwrap_or_default()
+            });
+            blocks.insert(taxonomy.clone(), Block::build(&rows, count, None));
         }
 
-        let links = docs
-            .iter()
-            .map(|d| {
-                std::iter::once(&d.id)
-                    .chain(&d.links)
-                    .map(|id| (id.to_string(), 1))
-                    .collect()
-            })
-            .collect();
-        blocks.insert(LINKS.to_string(), Block::build(links).0);
+        let (rows, count) = features(&docs, |d| std::iter::once(&d.id).chain(&d.links).collect());
+        blocks.insert(LINKS.to_string(), Block::build(&rows, count, None));
 
         SimilarityIndex {
             ids,
@@ -286,6 +323,7 @@ impl SimilarityIndex {
             blocks,
             words,
             lsa: Arc::default(),
+            top: Arc::default(),
         }
     }
 
@@ -315,24 +353,60 @@ impl SimilarityIndex {
 
     /// Similarity of `id` to every doc sharing a feature with it (itself
     /// included), via the postings.
-    // ponytail: common words make this ~O(n) per call, O(n²) per site;
-    // precompute each doc's top matches if it shows in a profile.
     pub fn scores(&self, id: &Id, weights: &[(String, f64)]) -> Vec<(&Id, f64)> {
         let Some(&p) = self.pos.get(id) else {
             return Vec::new();
         };
+        self.accumulate(p, weights)
+            .into_iter()
+            .map(|(d, s)| (&self.ids[d as usize], s))
+            .collect()
+    }
+
+    /// The [`TOP`] best entries of [`scores`](Self::scores) (itself included),
+    /// plus any that tie the last one, unordered. Cached per `(doc, weights)`,
+    /// since a doc's related list is often asked for more than once.
+    pub fn top(&self, id: &Id, weights: &[(String, f64)]) -> Vec<(&Id, f64)> {
+        let Some(&p) = self.pos.get(id) else {
+            return Vec::new();
+        };
+        let key = (p, format!("{weights:?}"));
+        let cached = self.top.lock().unwrap().get(&key).cloned();
+        let best = cached.unwrap_or_else(|| {
+            let mut all = self.accumulate(p, weights);
+            if all.len() > TOP {
+                let desc = |a: &(u32, f64), b: &(u32, f64)| b.1.total_cmp(&a.1);
+                all.select_nth_unstable_by(TOP - 1, desc);
+                let cutoff = all[TOP - 1].1;
+                let (head, tail) = all.split_at(TOP);
+                let ties = tail.iter().filter(|(_, s)| *s == cutoff);
+                all = head.iter().chain(ties).copied().collect();
+            }
+            let best = Arc::new(all);
+            self.top.lock().unwrap().insert(key, best.clone());
+            best
+        });
+        best.iter()
+            .map(|&(d, s)| (&self.ids[d as usize], s))
+            .collect()
+    }
+
+    /// Nonzero scores of doc `p` against every doc, by walking the postings of
+    /// its features.
+    fn accumulate(&self, p: u32, weights: &[(String, f64)]) -> Vec<(u32, f64)> {
         let mut acc = vec![0.0; self.ids.len()];
         for (block, share) in self.shares(weights) {
             for &(f, x) in &block.vectors[p as usize] {
+                let x = share * x as f64;
                 for &(d, y) in &block.postings[f as usize] {
-                    acc[d as usize] += share * x * y;
+                    acc[d as usize] += x * y as f64;
                 }
             }
         }
         acc.into_iter()
             .enumerate()
             .filter(|(_, s)| *s > 0.0)
-            .map(|(d, s)| (&self.ids[d], s))
+            .map(|(d, s)| (d as u32, s))
             .collect()
     }
 
@@ -342,7 +416,7 @@ impl SimilarityIndex {
         let (Some(&p), Some(text)) = (self.pos.get(id), self.blocks.get(TEXT)) else {
             return Vec::new();
         };
-        let mut terms: Vec<(&str, f64)> = text.vectors[p as usize]
+        let mut terms: Vec<(&str, f32)> = text.vectors[p as usize]
             .iter()
             .map(|&(f, w)| (self.words[f as usize].as_str(), w))
             .collect();
@@ -374,26 +448,10 @@ impl SimilarityIndex {
         Some(all[p as usize].clone())
     }
 
-    /// The blended doc × feature matrix as sparse rows: each block's features
-    /// offset into one column space and scaled by `sqrt(share)`, so row dot
-    /// products equal [`similarity`](Self::similarity).
-    fn blended_rows(&self, weights: &[(String, f64)]) -> (Vec<Sparse>, usize) {
-        let mut rows = vec![Vec::new(); self.ids.len()];
-        let mut offset = 0u32;
-        for (block, share) in self.shares(weights) {
-            let scale = share.sqrt();
-            for (row, v) in rows.iter_mut().zip(&block.vectors) {
-                row.extend(v.iter().map(|&(f, w)| (offset + f, w * scale)));
-            }
-            offset += block.postings.len() as u32;
-        }
-        (rows, offset as usize)
-    }
-
     fn compute_lsa(&self, dims: usize, weights: &[(String, f64)]) -> Vec<Vec<f64>> {
-        let (rows, cols) = self.blended_rows(weights);
-        let n = rows.len();
-        let mut coords = top_left_singular(&rows, cols, dims);
+        let n = self.ids.len();
+        let x = Blended::new(self.shares(weights), n);
+        let mut coords = top_left_singular(&x, dims);
         // Center (drop the "average doc" direction), then unit length.
         for j in 0..dims {
             let mean = coords.iter().map(|c| c[j]).sum::<f64>() / n as f64;
@@ -409,47 +467,77 @@ impl SimilarityIndex {
     }
 }
 
-/// `U_k · Σ_k` (one row per doc) for the sparse `n × cols` matrix `X`, by
-/// subspace iteration on `X Xᵀ` (never formed) plus Rayleigh–Ritz. Seeded, so
-/// the result is deterministic; each component's sign is fixed so its
-/// largest-magnitude entry is positive.
-fn top_left_singular(rows: &[Sparse], cols: usize, k: usize) -> Vec<Vec<f64>> {
-    let n = rows.len();
+/// The blended doc × feature matrix `X`, read straight from the blocks: each
+/// block's features sit at an offset in one column space, scaled by
+/// `sqrt(share)`, so row dot products equal [`SimilarityIndex::similarity`].
+struct Blended<'a> {
+    blocks: Vec<(&'a Block, f64, usize)>, // (block, sqrt(share), column offset)
+    rows: usize,
+    cols: usize,
+}
+
+impl<'a> Blended<'a> {
+    fn new(shares: Vec<(&'a Block, f64)>, rows: usize) -> Self {
+        let mut cols = 0;
+        let blocks = shares
+            .into_iter()
+            .map(|(block, share)| {
+                let offset = cols;
+                cols += block.postings.len();
+                (block, share.sqrt(), offset)
+            })
+            .collect();
+        Blended { blocks, rows, cols }
+    }
+
+    /// `Xᵀ q` for one column `q` (length `rows`).
+    fn t_times(&self, q: &[f64]) -> Vec<f64> {
+        let mut z = vec![0.0; self.cols];
+        for &(block, scale, offset) in &self.blocks {
+            for (v, &qi) in block.vectors.iter().zip(q) {
+                for &(f, w) in v {
+                    z[offset + f as usize] += scale * w as f64 * qi;
+                }
+            }
+        }
+        z
+    }
+
+    /// `X z` for one column `z` (length `cols`).
+    fn times(&self, z: &[f64]) -> Vec<f64> {
+        let mut y = vec![0.0; self.rows];
+        for &(block, scale, offset) in &self.blocks {
+            for (yi, v) in y.iter_mut().zip(&block.vectors) {
+                *yi += v
+                    .iter()
+                    .map(|&(f, w)| scale * w as f64 * z[offset + f as usize])
+                    .sum::<f64>();
+            }
+        }
+        y
+    }
+}
+
+/// `U_k · Σ_k` (one row per doc) for the blended matrix `X`, by subspace
+/// iteration on `X Xᵀ` (never formed) plus Rayleigh–Ritz. Seeded, and each
+/// column computed sequentially (columns run in parallel), so the result is
+/// deterministic; each component's sign is fixed so its largest-magnitude
+/// entry is positive.
+fn top_left_singular(x: &Blended, k: usize) -> Vec<Vec<f64>> {
+    let n = x.rows;
     let p = (k + 8).min(n);
     let mut rng = StdRng::seed_from_u64(0);
     let mut q: Vec<Vec<f64>> = (0..p)
         .map(|_| (0..n).map(|_| rng.random_range(-1.0..1.0)).collect())
         .collect();
     orthonormalize(&mut q);
-    // Z = Xᵀ Q (cols × p, stored per column of Q).
-    let xt_q = |q: &[Vec<f64>]| -> Vec<Vec<f64>> {
-        q.iter()
-            .map(|col| {
-                let mut z = vec![0.0; cols];
-                for (row, &qi) in rows.iter().zip(col) {
-                    for &(f, w) in row {
-                        z[f as usize] += w * qi;
-                    }
-                }
-                z
-            })
-            .collect()
-    };
     for _ in 0..8 {
-        let z = xt_q(&q);
-        q = z
-            .iter()
-            .map(|zc| {
-                rows.iter()
-                    .map(|row| row.iter().map(|&(f, w)| w * zc[f as usize]).sum())
-                    .collect()
-            })
-            .collect();
+        q = q.par_iter().map(|col| x.times(&x.t_times(col))).collect();
         orthonormalize(&mut q);
     }
+    let z: Vec<Vec<f64>> = q.par_iter().map(|col| x.t_times(col)).collect();
     // Rayleigh–Ritz: B = Qᵀ X Xᵀ Q = Zᵀ Z (p × p); its eigenpairs give the
     // top singular values (λ = σ²) and, via Q, the left singular vectors.
-    let z = xt_q(&q);
     let b: Vec<Vec<f64>> = (0..p)
         .map(|i| {
             (0..p)
@@ -599,7 +687,7 @@ mod tests {
             doc("a.md", "", "Ashby\u{2019}s law"),
             doc("b.md", "", "Ashby's law"),
         ]);
-        assert!((idx.similarity(&id("a.md"), &id("b.md"), &w(&[(TEXT, 1.0)])) - 1.0).abs() < 1e-9);
+        assert!((idx.similarity(&id("a.md"), &id("b.md"), &w(&[(TEXT, 1.0)])) - 1.0).abs() < 1e-5);
     }
 
     #[test]
@@ -674,7 +762,8 @@ mod tests {
         let t = w(&[(TEXT, 1.0)]);
         let ab = idx.similarity(&id("a.md"), &id("b.md"), &t);
         assert!(ab > 0.0 && (ab - idx.similarity(&id("b.md"), &id("a.md"), &t)).abs() < 1e-12);
-        assert!((idx.similarity(&id("a.md"), &id("a.md"), &t) - 1.0).abs() < 1e-9);
+        // Weights are stored as f32.
+        assert!((idx.similarity(&id("a.md"), &id("a.md"), &t) - 1.0).abs() < 1e-5);
         assert_eq!(idx.similarity(&id("a.md"), &id("c.md"), &t), 0.0);
     }
 
@@ -743,6 +832,24 @@ mod tests {
         assert!(idx.similarity(&id("a.md"), &id("b.md"), &l) > 0.0); // forward / back
         assert!(idx.similarity(&id("a.md"), &id("c.md"), &l) > 0.0); // shared target
         assert_eq!(idx.similarity(&id("a.md"), &id("d.md"), &l), 0.0);
+    }
+
+    #[test]
+    fn max_df_drops_words_in_most_docs_only_on_larger_sites() {
+        // "common" is in every doc; "rare{i}" in one each.
+        let site = |n: usize| -> Vec<Doc> {
+            (0..n)
+                .map(|i| doc(&format!("d{i}.md"), "", &format!("common rarez{i}")))
+                .collect()
+        };
+        let small = build(&site(MAX_DF_MIN_DOCS - 1));
+        assert!(small.keywords(&id("d0.md"), 5).contains(&"common"));
+        let large = build(&site(MAX_DF_MIN_DOCS));
+        assert_eq!(large.keywords(&id("d0.md"), 5), vec!["rarez0"]);
+        assert_eq!(
+            large.similarity(&id("d0.md"), &id("d1.md"), &w(&[(TEXT, 1.0)])),
+            0.0
+        );
     }
 
     fn topics() -> Vec<Doc> {
