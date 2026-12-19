@@ -4,20 +4,8 @@
 //! module owns the `Related` options, the reserved namespace names, and the
 //! `idf` seam that weights features.
 
-/// The reserved namespace name for the link graph. As a `related` weight key it
-/// scores by the **whole, undirected wikilink graph** — not just backlinks. Two
-/// pages are linked-related if any of these hold (the relation is symmetric: if
-/// it relates A to B, it relates B to A):
-/// - a page this page **links to** (its outbound targets), or
-/// - a page that **links to** this page (its backlinks), or
-/// - a page that **links to the same target** this page does (a shared outbound
-///   reference — *bibliographic coupling*).
-///
-/// So this is broader than the [`backlinks`](crate::backlinks) filter, which is
-/// the incoming direction only. Because the graph lives in its own index (not
-/// the taxonomy map), a site may still *declare* a taxonomy literally named
-/// `links`; it simply can't be addressed through `related` weights, where the
-/// name is reserved for the graph.
+/// Weight key for the link graph: forward links, backlinks and shared targets,
+/// symmetric. Reserved, so a taxonomy named `links` can't be weighted.
 pub const LINKS: &str = "links";
 
 /// The reserved namespace name for a doc's own words: its title, summary and

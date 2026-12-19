@@ -177,10 +177,6 @@ fn type_arg(kwargs: &Kwargs) -> TeraResult<&str> {
     Ok(kwargs.get::<&str>("type")?.unwrap_or("article"))
 }
 
-// ---------------------------------------------------------------------------
-// Value readers
-// ---------------------------------------------------------------------------
-
 /// A trimmed, non-empty string field of `v`, or `None`.
 fn field<'a>(v: &'a Value, key: &'a str) -> Option<&'a str> {
     v.get_from_path(key)
@@ -304,10 +300,6 @@ fn image(page: &Value, site: &Value, cfg: &MetaCfg) -> Option<(String, Option<St
     Some((abs_url(raw, cfg), alt))
 }
 
-// ---------------------------------------------------------------------------
-// Tag emitters
-// ---------------------------------------------------------------------------
-
 fn meta_name(name: &str, content: &str) -> String {
     format!(
         "<meta name=\"{}\" content=\"{}\">",
@@ -328,10 +320,6 @@ fn meta_prop(prop: &str, content: &str) -> String {
 fn join(lines: Vec<String>) -> String {
     lines.join("\n")
 }
-
-// ---------------------------------------------------------------------------
-// Block renderers
-// ---------------------------------------------------------------------------
 
 /// Italic/system-controlled tags. Today just the generator tag; the home for
 /// future engine-owned `<head>` metadata (pagination `rel=prev/next`, etc.).

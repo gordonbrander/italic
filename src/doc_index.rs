@@ -82,8 +82,6 @@ impl DocIndex {
         &self.assets
     }
 
-    // --- iteration ---------------------------------------------------------
-
     /// Sequential view of every doc. Used by `write`, generator queries, and
     /// the `backlinks` adapter.
     pub fn docs(&self) -> impl Iterator<Item = &Doc> {
@@ -122,8 +120,6 @@ impl DocIndex {
     pub fn output_path(&self, id: &Id) -> Option<&Path> {
         self.docs.get(id).map(|d| d.output_path.as_path())
     }
-
-    // --- collections -------------------------------------------------------
 
     /// Define every configured collection, in `config.yaml` order.
     pub fn define_collections(&mut self, collections: &[(String, Query)]) {
@@ -166,8 +162,6 @@ impl DocIndex {
         docs.dedup_by(|a, b| a.id == b.id);
         docs
     }
-
-    // --- taxonomies --------------------------------------------------------
 
     /// Build one taxonomy index per configured taxonomy: a `term slug -> docs`
     /// map keyed by the doc's `terms[name]` memberships.
@@ -213,8 +207,6 @@ impl DocIndex {
         self.taxonomies.get(name)
     }
 
-    // --- backlinks ---------------------------------------------------------
-
     /// Build the inverted link graph from every doc's `links`: for each doc and
     /// each of its outbound targets, record the doc as a linker of that target.
     /// Iteration order is unspecified, so each target's linker list is unordered
@@ -232,8 +224,6 @@ impl DocIndex {
         }
         self.backlinks = backlinks;
     }
-
-    // --- canonicals -------------------------------------------------------
 
     /// Build the reverse `canonical` map. Each list is sorted by id, so
     /// [`alternates`](Self::alternates) is deterministic.
@@ -303,12 +293,8 @@ impl DocIndex {
         results
     }
 
-    // --- similarity --------------------------------------------------------
-
-    /// Build the [`SimilarityIndex`] over the authored docs: their text, every
-    /// declared taxonomy, and the link graph. Must run after markup (rendered
-    /// `content`, populated `links`) and [`define_taxonomies`](Self::define_taxonomies).
-    /// `lang` is the site's default language for stemming.
+    /// Build similarity vectors from text, taxonomies and links. Run after markup
+    /// and `define_taxonomies`. `lang` picks the stemmer.
     pub fn index_similarity(&mut self, lang: &str) {
         let taxonomies: Vec<String> = {
             let mut names: Vec<String> = self.taxonomies.keys().cloned().collect();
@@ -322,15 +308,8 @@ impl DocIndex {
         &self.similarity
     }
 
-    // --- related -----------------------------------------------------------
-
-    /// Docs related to `post`, ranked by the cosine similarity of their blended
-    /// vectors (text, taxonomies, links — mixed by `opts.weights`; see
-    /// [`crate::similarity`]). The link signal is symmetric and covers forward
-    /// links, backlinks and shared references. The query doc is never related
-    /// to itself, and `opts.omit` drops further docs, both before `limit`. Ties
-    /// break by `date` desc then `id` asc, matching the other listings. An
-    /// unknown `post` yields an empty `Vec`.
+    /// Docs most similar to `post` under `opts.weights`, best first, excluding
+    /// `post` and `opts.omit`. Ties break by date desc, then id.
     pub fn related(&self, post: &Id, opts: &Related) -> Vec<&Doc> {
         // The cached top list suffices when it's longer than what the caller
         // can keep after dropping itself and its omissions.
@@ -572,8 +551,6 @@ mod tests {
         assert_eq!(index.to_doc_metas().len(), 2);
     }
 
-    // --- backlinks ---------------------------------------------------------
-
     use crate::backlinks::Backlinks;
 
     fn linking(id: &str, title: &str, date: &str, links: &[&str]) -> Doc {
@@ -724,8 +701,6 @@ mod tests {
         let results = index.list_backlinks(&Id::content("a.md"), &Backlinks::default());
         assert_eq!(results.len(), 1);
     }
-
-    // --- related -----------------------------------------------------------
 
     use crate::related::{LINKS, Related};
 
