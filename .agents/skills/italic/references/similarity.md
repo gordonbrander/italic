@@ -24,9 +24,7 @@ A page's vector has one part (a **block**) per signal:
   `systems` and `systemic` count as one word (see [Languages](#languages)).
   Each word is weighted by TF-IDF: frequent in this page, rare across the site.
   There is no stopword list: a word on nearly every page (`the`, `and`) gets
-  almost no weight from its inverse document frequency. On sites with 50 or
-  more pages, words found on more than half of them are dropped outright —
-  they barely move scores but would dominate the work of ranking.
+  almost no weight from its inverse document frequency.
 - **Each taxonomy** (`tags`, …) — the page's term slugs, rarer terms weighing
   more. A tag `systems` and the word "systems" are separate features.
 - **`links`** — the page itself plus the pages it links to. Two pages share a
@@ -62,9 +60,8 @@ weak; tags and links still apply.
 
 `page.id | keywords(limit=5)` returns the page's highest-weighted words —
 distinctive to it, not merely frequent. Each stem is shown as its most common
-spelling on the site ("systems", not "system"). Below 50 pages, IDF has
-little to go on and the common-word cutoff doesn't apply, so common words can
-still slip in.
+spelling on the site ("systems", not "system"). On small sites IDF has little
+to go on, so common words can still slip in.
 
 ## Embeddings (LSA)
 

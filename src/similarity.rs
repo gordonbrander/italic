@@ -12,8 +12,7 @@
 //!   words, lowercased, words under 3 letters and numbers dropped, Snowball
 //!   stemmed in the doc's language (`lang:` front matter, else `site.lang`;
 //!   unknown languages are left unstemmed). No stopword list: inverse document
-//!   frequency already gives words found in nearly every doc almost no weight,
-//!   and on larger sites words in over half the docs are dropped (`MAX_DF`).
+//!   frequency already gives words found in nearly every doc almost no weight.
 //!   Weight `(1 + ln tf) · idf`.
 //! - **Taxonomies**: term slugs, weight `idf`. A tag and the same word in the
 //!   text are different features.
@@ -38,12 +37,6 @@ const TITLE_BOOST: u32 = 3;
 const SUMMARY_BOOST: u32 = 2;
 /// Most LSA dimensions served; caps the dense `features × dims` work matrix.
 const MAX_DIMS: usize = 128;
-/// Common-word cutoff: a word in more than this share of docs is dropped from
-/// the text block (like scikit-learn's `max_df`). Such words carry little weight
-/// (IDF ≤ ln 3) but dominate the work of scoring. Only applied once a site has
-/// [`MAX_DF_MIN_DOCS`] docs, so small sites keep every word.
-const MAX_DF: f64 = 0.5;
-const MAX_DF_MIN_DOCS: usize = 50;
 
 /// Sparse vector: `(feature, weight)` sorted by feature.
 type Sparse = Vec<(u32, f32)>;
@@ -58,9 +51,8 @@ struct Block {
 
 impl Block {
     /// Build from per-doc raw features `(feature, tf)` (ids `< features`):
-    /// weight `(1 + ln tf) · idf(df, n)`, normalize, invert. Features in more
-    /// than `max_df` docs are dropped.
-    fn build(docs: &[Vec<(u32, u32)>], features: usize, max_df: Option<usize>) -> Block {
+    /// weight `(1 + ln tf) · idf(df, n)`, normalize, invert.
+    fn build(docs: &[Vec<(u32, u32)>], features: usize) -> Block {
         let n = docs.len();
         let mut df = vec![0usize; features];
         for d in docs {
@@ -75,7 +67,6 @@ impl Block {
             .map(|(doc, d)| {
                 let raw: Vec<(u32, f64)> = d
                     .iter()
-                    .filter(|&&(f, _)| max_df.is_none_or(|m| df[f as usize] <= m))
                     .map(|&(f, tf)| (f, (1.0 + (tf as f64).ln()) * idf(df[f as usize], n)))
                     .collect();
                 let norm = raw.iter().map(|(_, w)| w * w).sum::<f64>().sqrt();
@@ -290,8 +281,7 @@ impl SimilarityIndex {
                 rows.push(tf.into_iter().collect());
             }
         }
-        let max_df = (n >= MAX_DF_MIN_DOCS).then_some((n as f64 * MAX_DF) as usize);
-        blocks.insert(TEXT.to_string(), Block::build(&rows, stems.len(), max_df));
+        blocks.insert(TEXT.to_string(), Block::build(&rows, stems.len()));
         // Show each stem as its most frequent surface form; ties -> alphabetical.
         let words = surfaces
             .into_iter()
@@ -311,11 +301,11 @@ impl SimilarityIndex {
                     .map(|t| t.keys().collect())
                     .unwrap_or_default()
             });
-            blocks.insert(taxonomy.clone(), Block::build(&rows, count, None));
+            blocks.insert(taxonomy.clone(), Block::build(&rows, count));
         }
 
         let (rows, count) = features(&docs, |d| std::iter::once(&d.id).chain(&d.links).collect());
-        blocks.insert(LINKS.to_string(), Block::build(&rows, count, None));
+        blocks.insert(LINKS.to_string(), Block::build(&rows, count));
 
         SimilarityIndex {
             ids,
@@ -832,24 +822,6 @@ mod tests {
         assert!(idx.similarity(&id("a.md"), &id("b.md"), &l) > 0.0); // forward / back
         assert!(idx.similarity(&id("a.md"), &id("c.md"), &l) > 0.0); // shared target
         assert_eq!(idx.similarity(&id("a.md"), &id("d.md"), &l), 0.0);
-    }
-
-    #[test]
-    fn max_df_drops_words_in_most_docs_only_on_larger_sites() {
-        // "common" is in every doc; "rare{i}" in one each.
-        let site = |n: usize| -> Vec<Doc> {
-            (0..n)
-                .map(|i| doc(&format!("d{i}.md"), "", &format!("common rarez{i}")))
-                .collect()
-        };
-        let small = build(&site(MAX_DF_MIN_DOCS - 1));
-        assert!(small.keywords(&id("d0.md"), 5).contains(&"common"));
-        let large = build(&site(MAX_DF_MIN_DOCS));
-        assert_eq!(large.keywords(&id("d0.md"), 5), vec!["rarez0"]);
-        assert_eq!(
-            large.similarity(&id("d0.md"), &id("d1.md"), &w(&[(TEXT, 1.0)])),
-            0.0
-        );
     }
 
     fn topics() -> Vec<Doc> {
