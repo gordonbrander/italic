@@ -138,11 +138,11 @@ fn dot(a: &Sparse, b: &Sparse) -> f64 {
     sum
 }
 
-/// The Snowball stemmer for a language code (`fr`, `en-US`), or `None` when
+/// The Snowball algorithm for a language code (`fr`, `en-US`), or `None` when
 /// Snowball has none (those docs are left unstemmed).
-fn stemmer(lang: &str) -> Option<Stemmer> {
+fn algorithm(lang: &str) -> Option<Algorithm> {
     let code = lang.split(['-', '_']).next()?.to_ascii_lowercase();
-    let algorithm = match code.as_str() {
+    Some(match code.as_str() {
         "ar" => Algorithm::Arabic,
         "da" => Algorithm::Danish,
         "nl" => Algorithm::Dutch,
@@ -162,8 +162,7 @@ fn stemmer(lang: &str) -> Option<Stemmer> {
         "ta" => Algorithm::Tamil,
         "tr" => Algorithm::Turkish,
         _ => return None,
-    };
-    Some(Stemmer::create(algorithm))
+    })
 }
 
 /// Words of `text` worth indexing: lowercased, at least 3 letters, not numbers.
@@ -193,7 +192,7 @@ fn text_terms(doc: &Doc, site_lang: &str) -> Vec<(String, String, u32)> {
         .get("lang")
         .and_then(|v| v.as_str())
         .unwrap_or(site_lang);
-    let stemmer = stemmer(lang);
+    let stemmer = algorithm(lang).map(Stemmer::create);
     let body = plain_text(&doc.content);
     let parts = [
         (doc.title.as_str(), TITLE_BOOST),
