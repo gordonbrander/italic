@@ -1,30 +1,26 @@
 //! Options + rarity-weighting seam for the `related` doc-similarity query. The
-//! scorer itself lives on [`DocIndex::related`](crate::doc_index::DocIndex::related)
-//! because it reads the inverted taxonomy and link indices; this module owns the
-//! `Related` options struct and the `idf` seam that shapes scoring.
+//! scores come from [`SimilarityIndex`](crate::similarity::SimilarityIndex)
+//! (ranked by [`DocIndex::related`](crate::doc_index::DocIndex::related)); this
+//! module owns the `Related` options, the reserved namespace names, and the
+//! `idf` seam that weights features.
 
-/// The reserved namespace name for the link graph. As a `related` weight key it
-/// scores by the **whole, undirected wikilink graph** — not just backlinks. Two
-/// pages are linked-related if any of these hold (the relation is symmetric: if
-/// it relates A to B, it relates B to A):
-/// - a page this page **links to** (its outbound targets), or
-/// - a page that **links to** this page (its backlinks), or
-/// - a page that **links to the same target** this page does (a shared outbound
-///   reference — *bibliographic coupling*).
-///
-/// So this is broader than the [`backlinks`](crate::backlinks) filter, which is
-/// the incoming direction only. Because the graph lives in its own index (not
-/// the taxonomy map), a site may still *declare* a taxonomy literally named
-/// `links`; it simply can't be addressed through `related` weights, where the
-/// name is reserved for the graph.
+/// Weight key for the link graph: forward links, backlinks and shared targets,
+/// symmetric. Reserved, so a taxonomy named `links` can't be weighted.
 pub const LINKS: &str = "links";
+
+/// The reserved namespace name for a doc's own words: its title, summary and
+/// body, TF-IDF weighted (see [`crate::similarity`]). Like [`LINKS`], a site may
+/// declare a taxonomy literally named `text`, but `related` weights can't
+/// address it.
+pub const TEXT: &str = "text";
 
 /// Per-query options for `related`.
 #[derive(Debug, Clone, Default)]
 pub struct Related {
-    /// `(namespace, weight)` pairs. A namespace is either a taxonomy name —
-    /// whose shared term slugs drive overlap — or the special [`LINKS`]
-    /// namespace. Config order; an unknown namespace contributes nothing.
+    /// `(namespace, weight)` pairs. A namespace is a taxonomy name (shared term
+    /// slugs), [`LINKS`] (the link graph), or [`TEXT`] (the doc's words). Each
+    /// weight is that signal's share of the score (`w / Σw`); an unknown
+    /// namespace contributes nothing.
     pub weights: Vec<(String, f64)>,
     /// Docs to exclude from the result (besides the query doc itself, which is
     /// always excluded). Applied before `limit`.

@@ -1,5 +1,5 @@
 use crate::query::Query;
-use crate::related::{LINKS, Related};
+use crate::related::{LINKS, Related, TEXT};
 use crate::taxonomy;
 use anyhow::{Context, Result, anyhow};
 use globset::{Glob, GlobBuilder};
@@ -112,6 +112,11 @@ pub struct Config {
     /// with `/`.
     #[serde(skip)]
     pub base_path: String,
+    /// The site's default language (a code like `en` or `fr-CA`), from
+    /// `site.lang`; `en` when unset. Picks the stemmer for text similarity; a
+    /// doc's own `lang:` front matter overrides it.
+    #[serde(skip)]
+    pub lang: String,
     /// Per-collection default frontmatter from the `defaults:` key. Each entry
     /// names a collection (from `collections:`); its frontmatter values fill keys
     /// the members of that collection did not set themselves. Applied after
@@ -180,6 +185,7 @@ impl Default for Config {
             hashtags: false,
             site_url: None,
             base_path: String::new(),
+            lang: "en".to_string(),
             defaults: Vec::new(),
             collections: Vec::new(),
             taxonomies: Vec::new(),
@@ -200,7 +206,7 @@ impl Config {
     /// When the file sets `theme:`, the theme's own `config.yaml` is loaded and
     /// layered underneath: it supplies templates/archives directories and config
     /// defaults (collections, taxonomies, defaults, `site:` metadata) that the
-    /// site overrides. See [`apply_theme`](Self::apply_theme). The `site_url` and
+    /// site overrides. See `apply_theme`. The `site_url` and
     /// `base_path` fields are derived once here from the final (possibly merged)
     /// `site` map.
     pub fn load_with_theme(path: &Path) -> Result<(Self, Mapping)> {
@@ -223,7 +229,8 @@ impl Config {
         validate_defaults(&config.defaults, &config.collections)
             .with_context(|| format!("validating `defaults` in {}", path.display()))?;
         // Fill in default `related` weights against the final (merged) taxonomy
-        // set: equal weight on every declared taxonomy plus the `links` graph.
+        // set: equal weight on every declared taxonomy, the `links` graph, and
+        // the doc's `text`.
         if config.related.weights.is_empty() {
             config.related.weights = default_related_weights(&config.taxonomies);
         }
@@ -256,6 +263,12 @@ impl Config {
             .and_then(|v| v.as_str())
             .map(normalize_base_path)
             .unwrap_or_default();
+        if let Some(lang) = site
+            .get(Value::String("lang".into()))
+            .and_then(|v| v.as_str())
+        {
+            config.lang = lang.to_string();
+        }
         Ok((config, site))
     }
 
@@ -633,6 +646,7 @@ fn parse_related(map: &Mapping) -> Result<Related> {
 fn default_related_weights(taxonomies: &[String]) -> Vec<(String, f64)> {
     let mut weights: Vec<(String, f64)> = taxonomies.iter().map(|t| (t.clone(), 1.0)).collect();
     weights.push((LINKS.to_string(), 1.0));
+    weights.push((TEXT.to_string(), 1.0));
     weights
 }
 
@@ -1126,28 +1140,42 @@ mod tests {
     }
 
     #[test]
-    fn related_absent_defaults_to_declared_taxonomies_plus_links() {
+    fn related_absent_defaults_to_declared_taxonomies_plus_links_and_text() {
         let dir = tempdir("config");
         let path = write_config(&dir, "taxonomies:\n  - tags\n  - categories\n");
         let (config, _) = Config::load_with_theme(&path).unwrap();
-        // Equal weight on each declared taxonomy plus the `links` graph.
+        // Equal weight on each declared taxonomy, the `links` graph and `text`.
         assert_eq!(
             config.related.weights,
             vec![
                 ("tags".to_string(), 1.0),
                 ("categories".to_string(), 1.0),
                 ("links".to_string(), 1.0),
+                ("text".to_string(), 1.0),
             ]
         );
         cleanup(&dir);
     }
 
     #[test]
-    fn related_with_no_taxonomies_defaults_to_links_only() {
+    fn related_with_no_taxonomies_defaults_to_links_and_text() {
         let dir = tempdir("config");
         let path = write_config(&dir, "content_dir: foo\n");
         let (config, _) = Config::load_with_theme(&path).unwrap();
-        assert_eq!(config.related.weights, vec![("links".to_string(), 1.0)]);
+        assert_eq!(
+            config.related.weights,
+            vec![("links".to_string(), 1.0), ("text".to_string(), 1.0)]
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn site_lang_sets_lang_and_defaults_to_en() {
+        let dir = tempdir("config");
+        let path = write_config(&dir, "site:\n  lang: fr-CA\n");
+        assert_eq!(Config::load_with_theme(&path).unwrap().0.lang, "fr-CA");
+        let path = write_config(&dir, "content_dir: foo\n");
+        assert_eq!(Config::load_with_theme(&path).unwrap().0.lang, "en");
         cleanup(&dir);
     }
 

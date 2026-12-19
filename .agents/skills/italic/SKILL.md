@@ -117,6 +117,7 @@ from
 | How do drafts behave? | `references/drafts.md` |
 | How do I use or write a theme? | `references/themes.md` |
 | How does related-pages ranking work? | `references/related.md` |
+| Keywords, page similarity, embeddings for clustering? | `references/similarity.md` |
 | How do I add site data files (`{{ data.* }}`)? | `references/data.md` |
 | How do I deploy the output? | `references/deployment.md` |
 | Migrating from Obsidian/Jekyll/Hugo/Quartz/Zola? | `references/migration.md` |
@@ -140,6 +141,6 @@ Genre habits that silently fail here — check these before debugging:
   yields a literal `:year` directory). Only `:slug :yyyy :mm :dd :term` exist.
 - **`![[Note]]` does not transclude** — embeds are for media files only.
   Obsidian `aliases:` and `publish:` frontmatter are inert.
-- **`collection()`, `all()`, `taxonomy()`, `doc()`, `backlinks`, `related`
-  work only in layout templates**, never inside a document body — the error
+- **`collection()`, `all()`, `taxonomy()`, `doc()`, `backlinks`, `related`,
+  `keywords`, `similarity`, `lsa_embedding` work only in layout templates**, never inside a document body — the error
   says "is not available in the markup phase".

@@ -1,8 +1,8 @@
-//! The `atproto` layer: sync a built [`DocIndex`](crate::doc_index::DocIndex) to
+//! The `atproto` layer: sync a built [`DocIndex`] to
 //! the user's ATProto PDS as `site.standard.*` records.
 //!
 //! Unlike the build pipeline — pure, offline, deterministic — publishing is
-//! networked and authenticated. It reuses the frozen index from
+//! networked and authenticated. It reuses the index from
 //! [`crate::build::build_index`] (no HTML is rendered), then talks to the PDS
 //! over `com.atproto.*` XRPC. Documents keep no local state: record keys are
 //! deterministic hashes of the canonical URL / site origin, so re-running

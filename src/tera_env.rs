@@ -24,6 +24,7 @@ mod markdown;
 mod meta;
 mod omit_docs;
 mod related;
+mod similarity;
 mod taxonomy;
 mod text;
 mod url;
@@ -152,6 +153,7 @@ pub fn build_template_tera(config: &Config, index: Arc<DocIndex>) -> Result<Tera
     backlinks::register(&mut env, index.clone());
     alternates::register(&mut env, index.clone());
     related::register(&mut env, index.clone(), config.related.clone());
+    similarity::register(&mut env, index.clone(), config.related.weights.clone());
     // URL filters resolve `id` -> URL through the shared `DocIndex` (O(1)),
     // not a cloned `DocMeta` vec.
     url::register(
@@ -242,6 +244,9 @@ const TEMPLATE_ONLY_FILTERS: &[&str] = &[
     "alternates",
     "backlinks",
     "related",
+    "keywords",
+    "similarity",
+    "lsa_embedding",
     "metadata",
     "meta_description",
     "meta_keywords",

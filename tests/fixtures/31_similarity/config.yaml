@@ -1,0 +1,7 @@
+taxonomies:
+  - tags
+
+# Default related weights: tags, links and text, equally.
+# Keep this fixture focused: auto-generated sitemap/feed are tested separately.
+sitemap:
+feed: []

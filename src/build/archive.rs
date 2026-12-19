@@ -10,11 +10,11 @@
 //!   terms, and sets `canonical` to the source's id.
 //!
 //! Archives read only the *frozen classification* (an `Arc<DocIndex>` of source
-//! docs built by [`crate::build`]); they never read each other's
+//! docs built by [`crate::build`](mod@crate::build)); they never read each other's
 //! output, so there is no ordering between them and the phase runs as a Rayon
 //! sink. The page-1 URL is the archive's `permalink` verbatim; pages ≥2 get a
 //! `page/N/` segment (see [`crate::permalink::paginate_pattern`]). Emitted pages
-//! are then inserted into the index under `archive:` ids (see [`crate::build`]);
+//! are then inserted into the index under `archive:` ids (see [`crate::build`](mod@crate::build));
 //! they stay out of `collection()`/`taxonomy()` unless a collection's `path`
 //! names the `archive:` scheme.
 

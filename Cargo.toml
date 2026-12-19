@@ -61,6 +61,7 @@ atrium-xrpc-client = "0.5"
 sha2 = "0.10"
 data-encoding = "2"
 unicode-segmentation = "1"
+rust-stemmers = "1"
 
 [dev-dependencies]
 insta = "1"

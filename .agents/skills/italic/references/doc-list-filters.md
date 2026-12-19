@@ -23,8 +23,9 @@ Pipe an `id`; returns the docs whose wikilinks resolve to it.
 
 ## `related` — pages related to this page
 
-Pipe an `id`; returns the most related pages, best-match first, scored by
-the weights configured under [`related:`](related.md). The page is always
+Pipe an `id`; returns the most related pages, best-match first, by
+[similarity](similarity.md) of text, taxonomies and links, mixed by the
+weights configured under [`related:`](related.md). The page is always
 excluded from its own results; ties break by `date` descending, then
 `id`.
 
@@ -37,6 +38,47 @@ excluded from its own results; ties break by `date` descending, then
 {% for doc in page.id | related(limit=5) %}
   <li><a href="{{ doc.id | link }}">{{ doc.title }}</a></li>
 {% endfor %}
+```
+
+## `keywords` — a page's most distinctive words
+
+Pipe an `id`; returns the page's highest TF-IDF words, most distinctive first
+(see [Similarity](similarity.md#keywords)). An unknown `id` returns `[]`.
+
+| Kwarg | Default | Meaning |
+|-------|---------|---------|
+| `limit` | `10` | Max words. |
+
+```jinja
+<meta name="keywords" content="{{ page.id | keywords(limit=5) | join(sep=", ") }}">
+```
+
+## `similarity` — how alike two pages are
+
+Pipe an `id`; returns the cosine similarity, 0–1, between it and the `to`
+page, mixing text, taxonomies and links by the [`related`](related.md) weights —
+the same score `related` ranks by. An unknown `id` returns `0`.
+
+| Kwarg | Default | Meaning |
+|-------|---------|---------|
+| `to` | required | The other page's `id`. |
+
+```jinja
+{{ page.id | similarity(to="notes/pace-layers.md") | round(precision=2) }}
+```
+
+## `lsa_embedding` — a page's position in topic space
+
+Pipe an `id`; returns its latent semantic analysis vector: `dims` numbers,
+unit length, rounded to 4 decimals, stable across builds (see
+[Similarity](similarity.md#embeddings-lsa)). An unknown `id` returns `[]`.
+
+| Kwarg | Default | Meaning |
+|-------|---------|---------|
+| `dims` | `16` | Dimensions, clamped to 1…min(pages, 128). |
+
+```jinja
+"embedding": {{ n.id | lsa_embedding(dims=16) | json_encode() }}
 ```
 
 ## `alternates` — other renderings of this page

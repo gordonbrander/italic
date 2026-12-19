@@ -22,9 +22,10 @@
 
 use crate::backlinks::Backlinks;
 use crate::doc::{Doc, DocMeta};
-use crate::id::{Id, Scheme};
+use crate::id::Id;
 use crate::query::{OrderKey, Query, SortDir};
-use crate::related::{LINKS, Related, idf};
+use crate::related::Related;
+use crate::similarity::SimilarityIndex;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,10 @@ pub struct DocIndex {
     /// Reverse of every doc's `canonical`: `canonical id -> ids of its
     /// alternates`. Built by [`index_canonicals`](Self::index_canonicals).
     canonicals: HashMap<Id, Vec<Id>>,
+    /// Per-doc similarity vectors (text, taxonomies, links) behind `related`,
+    /// `similarity`, `keywords` and `lsa_embedding`. Built by
+    /// [`index_similarity`](Self::index_similarity).
+    similarity: SimilarityIndex,
     /// Co-located media files: `content/`-relative paths of every non-content
     /// file (anything that isn't `.md`/`.html`/`.yaml`) found during [`read`].
     /// They are never docs — the markup phase resolves `![](…)`/`![[…]]`
@@ -76,8 +81,6 @@ impl DocIndex {
     pub fn assets(&self) -> &[PathBuf] {
         &self.assets
     }
-
-    // --- iteration ---------------------------------------------------------
 
     /// Sequential view of every doc. Used by `write`, generator queries, and
     /// the `backlinks` adapter.
@@ -117,8 +120,6 @@ impl DocIndex {
     pub fn output_path(&self, id: &Id) -> Option<&Path> {
         self.docs.get(id).map(|d| d.output_path.as_path())
     }
-
-    // --- collections -------------------------------------------------------
 
     /// Define every configured collection, in `config.yaml` order.
     pub fn define_collections(&mut self, collections: &[(String, Query)]) {
@@ -161,8 +162,6 @@ impl DocIndex {
         docs.dedup_by(|a, b| a.id == b.id);
         docs
     }
-
-    // --- taxonomies --------------------------------------------------------
 
     /// Build one taxonomy index per configured taxonomy: a `term slug -> docs`
     /// map keyed by the doc's `terms[name]` memberships.
@@ -208,13 +207,11 @@ impl DocIndex {
         self.taxonomies.get(name)
     }
 
-    // --- backlinks ---------------------------------------------------------
-
     /// Build the inverted link graph from every doc's `links`: for each doc and
     /// each of its outbound targets, record the doc as a linker of that target.
     /// Iteration order is unspecified, so each target's linker list is unordered
     /// here; per-query ordering (with an `id` tiebreak) is applied by
-    /// [`list_backlinks`]. Must run after markup populates `doc.links`.
+    /// [`list_backlinks`](Self::list_backlinks). Must run after markup populates `doc.links`.
     pub fn index_backlinks(&mut self) {
         let mut backlinks: HashMap<Id, Vec<Id>> = HashMap::new();
         for doc in self.docs.values() {
@@ -227,8 +224,6 @@ impl DocIndex {
         }
         self.backlinks = backlinks;
     }
-
-    // --- canonicals -------------------------------------------------------
 
     /// Build the reverse `canonical` map. Each list is sorted by id, so
     /// [`alternates`](Self::alternates) is deterministic.
@@ -259,7 +254,7 @@ impl DocIndex {
     }
 
     /// Docs that link to `target`, ordered and filtered per `opts`. Reads the
-    /// cached inverted index ([`index_backlinks`]) — an O(1) lookup rather than
+    /// cached inverted index ([`index_backlinks`](Self::index_backlinks)) — an O(1) lookup rather than
     /// a scan over every doc — then applies `omit`, `order_by`/`sort`, and
     /// `limit` at query time, the way [`get_collection`](Self::get_collection)
     /// consumers layer runtime filtering over a cached listing. An unknown
@@ -298,85 +293,41 @@ impl DocIndex {
         results
     }
 
-    // --- related -----------------------------------------------------------
-
-    /// Docs related to `post`, scored by weighted shared-term overlap across the
-    /// namespaces in `opts.weights` and ranked best-first. Each namespace is
-    /// either a taxonomy (shared term slugs, via the inverted taxonomy index) or
-    /// the [`LINKS`](crate::related::LINKS) graph, where overlap captures three
-    /// link relationships at once (symmetric — broader than backlinks alone):
-    /// - **backlink** — a doc that links to `post` (`backlinks[post]`);
-    /// - **forward link** — a doc `post` links to (`post.links`);
-    /// - **shared reference** — a doc that links to the same target `post` links
-    ///   to (`backlinks[target]`); bibliographic coupling.
-    ///
-    /// Scores accumulate `weight * idf(df, n)` per shared term, where `idf`
-    /// down-weights terms shared by many docs *relative to corpus size* — so a
-    /// rare shared tag or co-citation outweighs a common one (see
-    /// [`idf`](crate::related::idf)). The query doc is never related to itself
-    /// (the guard only bites on a genuine self-link or shared own-term), and
-    /// `opts.omit` drops further docs, both before `limit`. Ties break by `date`
-    /// desc then `id` asc, matching the other listings. An unknown `post`
-    /// yields an empty `Vec`.
-    pub fn related(&self, post: &Id, opts: &Related) -> Vec<&Doc> {
-        let Some(post_doc) = self.docs.get(post) else {
-            return Vec::new();
+    /// Build similarity vectors from text, taxonomies and links. Run after markup
+    /// and `define_taxonomies`. `lang` picks the stemmer.
+    pub fn index_similarity(&mut self, lang: &str) {
+        let taxonomies: Vec<String> = {
+            let mut names: Vec<String> = self.taxonomies.keys().cloned().collect();
+            names.sort();
+            names
         };
+        self.similarity = SimilarityIndex::build(self.docs.values(), &taxonomies, lang);
+    }
 
-        // Corpus size for idf: authored docs only, so inserting archive pages
-        // doesn't shift scores.
-        // ponytail: O(n) count per call; cache it if `related` ever shows up in a profile.
-        let n = self
-            .docs
-            .keys()
-            .filter(|id| id.scheme == Scheme::Content)
-            .count();
-        let mut scores: HashMap<Id, f64> = HashMap::new();
-        for (namespace, weight) in &opts.weights {
-            if namespace == LINKS {
-                // Backlinks: docs that link to `post`.
-                let w = weight * idf(self.link_df(post), n);
-                for linker in self.linkers(post) {
-                    *scores.entry(linker.clone()).or_default() += w;
-                }
-                for target in &post_doc.links {
-                    let w = weight * idf(self.link_df(target), n);
-                    // Forward link: `post` -> `target`.
-                    *scores.entry(target.clone()).or_default() += w;
-                    // Shared reference: other docs that also link to `target`.
-                    for linker in self.linkers(target) {
-                        *scores.entry(linker.clone()).or_default() += w;
-                    }
-                }
-            } else if let Some(taxonomy) = self.taxonomies.get(namespace) {
-                let Some(bucket) = post_doc.terms.get(namespace) else {
-                    continue;
-                };
-                for term in bucket.keys() {
-                    if let Some(ids) = taxonomy.get(term) {
-                        let w = weight * idf(ids.len(), n);
-                        for id in ids {
-                            *scores.entry(id.clone()).or_default() += w;
-                        }
-                    }
-                }
-            }
-        }
+    pub fn similarity(&self) -> &SimilarityIndex {
+        &self.similarity
+    }
 
-        // Never relate a doc to itself, then honor explicit omissions. Both run
-        // before the limit truncates.
-        scores.remove(post);
-        for omit in &opts.omit {
-            scores.remove(omit);
-        }
-
-        let mut ranked: Vec<(&Doc, f64)> = scores
+    /// Docs most similar to `post` under `opts.weights`, best first, excluding
+    /// `post` and `opts.omit`. Ties break by date desc, then id.
+    pub fn related(&self, post: &Id, opts: &Related) -> Vec<&Doc> {
+        // The cached top list suffices when it's longer than what the caller
+        // can keep after dropping itself and its omissions.
+        let fits = opts
+            .limit
+            .is_some_and(|l| l + opts.omit.len() < crate::similarity::TOP);
+        let scored = if fits {
+            self.similarity.top(post, &opts.weights)
+        } else {
+            self.similarity.scores(post, &opts.weights)
+        };
+        let mut ranked: Vec<(&Doc, f64)> = scored
             .into_iter()
-            .filter_map(|(id, score)| self.docs.get(&id).map(|doc| (doc, score)))
+            .filter(|(id, _)| *id != post && !opts.omit.contains(id))
+            .filter_map(|(id, score)| self.docs.get(id).map(|doc| (doc, score)))
             .collect();
         ranked.sort_by(|(a, sa), (b, sb)| {
-            sb.partial_cmp(sa)
-                .unwrap_or(std::cmp::Ordering::Equal) // score desc
+            sb.total_cmp(sa) // score desc
                 .then_with(|| b.date.cmp(&a.date)) // date desc
                 .then_with(|| a.id.cmp(&b.id)) // id asc
         });
@@ -386,19 +337,6 @@ impl DocIndex {
             docs.truncate(n);
         }
         docs
-    }
-
-    /// Docs that link to `target` (its backlinks), or an empty slice if none.
-    fn linkers(&self, target: &Id) -> &[Id] {
-        self.backlinks.get(target).map_or(&[], Vec::as_slice)
-    }
-
-    /// Document frequency of a link-graph term `target`: how many docs share it,
-    /// i.e. those that link to it plus the target doc itself (which contributes
-    /// its own id as a term). Feeds [`idf`](crate::related::idf) so that linking
-    /// a widely-cited hub counts for less than a rarely-cited one.
-    fn link_df(&self, target: &Id) -> usize {
-        self.linkers(target).len() + usize::from(self.docs.contains_key(target))
     }
 }
 
@@ -613,8 +551,6 @@ mod tests {
         assert_eq!(index.to_doc_metas().len(), 2);
     }
 
-    // --- backlinks ---------------------------------------------------------
-
     use crate::backlinks::Backlinks;
 
     fn linking(id: &str, title: &str, date: &str, links: &[&str]) -> Doc {
@@ -766,16 +702,14 @@ mod tests {
         assert_eq!(results.len(), 1);
     }
 
-    // --- related -----------------------------------------------------------
-
     use crate::related::{LINKS, Related};
 
-    /// Build an index and populate every cached listing `related` reads: the
-    /// taxonomy buckets and the inverted link graph.
+    /// Build an index and populate what `related` reads: the taxonomy buckets
+    /// and the similarity vectors.
     fn related_index(docs: Vec<Doc>) -> DocIndex {
         let mut idx = index(docs);
         idx.define_taxonomies(&["tags".to_string()]);
-        idx.index_backlinks();
+        idx.index_similarity("en");
         idx
     }
 
@@ -933,6 +867,50 @@ mod tests {
             &weights(&[("tags", 1.0), (LINKS, 1.0)]),
         );
         assert!(results.is_empty());
+    }
+
+    #[test]
+    fn related_cached_top_agrees_with_full_ranking() {
+        // More docs than the cache keeps, with many ties: limited calls (cached
+        // top list) must match the full ranking truncated, omits included.
+        let mut docs = vec![with_tags(doc("p.md", "P", "2025-01-01"), &["a", "b"])];
+        for i in 0..100 {
+            let tags: &[&str] = if i % 3 == 0 { &["a", "b"] } else { &["a"] };
+            let date = format!("2025-02-{:02}", i % 28 + 1);
+            docs.push(with_tags(
+                doc(&format!("d{i:03}.md"), &format!("D{i}"), &date),
+                tags,
+            ));
+        }
+        let index = related_index(docs);
+        let full = index.related(&Id::content("p.md"), &weights(&[("tags", 1.0)]));
+        assert_eq!(full.len(), 100);
+        for limit in [1, 5, 40, 63, 64, 90] {
+            let got = index.related(
+                &Id::content("p.md"),
+                &Related {
+                    limit: Some(limit),
+                    ..weights(&[("tags", 1.0)])
+                },
+            );
+            assert_eq!(titles(&got), titles(&full[..limit]), "limit {limit}");
+        }
+        let omit = vec![full[0].id.clone(), full[2].id.clone()];
+        let got = index.related(
+            &Id::content("p.md"),
+            &Related {
+                limit: Some(10),
+                omit: omit.clone(),
+                ..weights(&[("tags", 1.0)])
+            },
+        );
+        let want: Vec<&Doc> = full
+            .iter()
+            .copied()
+            .filter(|d| !omit.contains(&d.id))
+            .take(10)
+            .collect();
+        assert_eq!(titles(&got), titles(&want));
     }
 
     #[test]

@@ -98,6 +98,7 @@ templates as `{{ site.<key> }}`. These keys also have built-in meaning:
 |-----|------|---------|-------------|
 | `site.url` | string | none | Origin for absolute URLs, e.g. `https://example.com`. Trailing slash trimmed; when unset, absolute-URL filters degrade to root-relative. **Required by `atproto publish`.** |
 | `site.base_path` | string | `""` | Subpath the site is hosted under, e.g. `/blog`. Normalized to start with `/` and not end with one. |
+| `site.lang` | string | `en` | The site's language code (`fr`, `pt-BR`). Picks the word stemmer for [similarity](similarity.md#languages); a page's `lang:` front matter overrides it. |
 | `site.title` | string | none | Fallback page title for the metadata filters; `<title>` of built-in feeds. **Required by `atproto publish`** (becomes the publication record's name). |
 | `site.description` | string | none | Fallback page description (metadata filters, built-in feeds, publication record). |
 | `site.image` | path | none | Default social-card image when a page sets no `image:`. |
@@ -161,8 +162,10 @@ later entry (in config order) wins.
 ## `related`
 
 Weights for the [`related`](doc-list-filters.md#related--pages-related-to-this-page)
-filter; `weights` is the only allowed key (an unknown or stale key is an
-error). The weights block, its defaults, and the scoring model live in
+filter — and for `similarity` and `lsa_embedding`, which mix signals the
+same way; `weights` is the only allowed key (an unknown or stale key is an
+error). The weights block, its defaults (every taxonomy, `links` and `text`,
+equally), and the scoring model live in
 [Related pages](related.md#configuring-weights).
 
 ## `sitemap`

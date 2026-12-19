@@ -424,3 +424,8 @@ fn scaffold() {
     };
     ctx.assert_match();
 }
+
+#[test]
+fn similarity() {
+    run_build("31_similarity");
+}
