@@ -140,7 +140,7 @@ fn dot(a: &Sparse, b: &Sparse) -> f64 {
 
 /// The Snowball algorithm for a language code (`fr`, `en-US`), or `None` when
 /// Snowball has none (those docs are left unstemmed).
-fn algorithm(lang: &str) -> Option<Algorithm> {
+fn stemmer_algorithm(lang: &str) -> Option<Algorithm> {
     let code = lang.split(['-', '_']).next()?.to_ascii_lowercase();
     Some(match code.as_str() {
         "ar" => Algorithm::Arabic,
@@ -192,7 +192,7 @@ fn text_terms(doc: &Doc, site_lang: &str) -> Vec<(String, String, u32)> {
         .get("lang")
         .and_then(|v| v.as_str())
         .unwrap_or(site_lang);
-    let stemmer = algorithm(lang).map(Stemmer::create);
+    let stemmer = stemmer_algorithm(lang).map(Stemmer::create);
     let body = plain_text(&doc.content);
     let parts = [
         (doc.title.as_str(), TITLE_BOOST),
