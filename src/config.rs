@@ -206,7 +206,7 @@ impl Config {
     /// When the file sets `theme:`, the theme's own `config.yaml` is loaded and
     /// layered underneath: it supplies templates/archives directories and config
     /// defaults (collections, taxonomies, defaults, `site:` metadata) that the
-    /// site overrides. See [`apply_theme`](Self::apply_theme). The `site_url` and
+    /// site overrides. See `apply_theme`. The `site_url` and
     /// `base_path` fields are derived once here from the final (possibly merged)
     /// `site` map.
     pub fn load_with_theme(path: &Path) -> Result<(Self, Mapping)> {

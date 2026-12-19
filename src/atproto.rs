@@ -1,4 +1,4 @@
-//! The `atproto` layer: sync a built [`DocIndex`](crate::doc_index::DocIndex) to
+//! The `atproto` layer: sync a built [`DocIndex`] to
 //! the user's ATProto PDS as `site.standard.*` records.
 //!
 //! Unlike the build pipeline — pure, offline, deterministic — publishing is

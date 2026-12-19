@@ -2,7 +2,7 @@
 //! previous stage left behind. `║` marks the embarrassingly parallel (Rayon)
 //! stages; the rest are sequential:
 //!
-//! 1. [`read`] — scan `content/` into a [`DocIndex`](crate::doc_index::DocIndex).
+//! 1. [`read`] — scan `content/` into a [`DocIndex`].
 //!    Docs with `draft: true` frontmatter are dropped here unless `include_drafts`
 //!    (local `serve`/`watch`, or `italic build --drafts`), so they stay out of every
 //!    later stage.
@@ -24,7 +24,7 @@
 //! 8. [`redirect`] ║ — emit a client-side redirect stub for each doc
 //!    `redirect_from:` entry, appended to the outputs (generated, never
 //!    classified).
-//! 9. [`write`] — write the outputs to `output_dir`, skipping path collisions
+//! 9. [`write`](mod@write) — write the outputs to `output_dir`, skipping path collisions
 //!    first-writer-wins (so a real page is never clobbered by a redirect stub).
 //! 10. [`content_assets`] — mirror co-located media (images/PDFs sitting next to
 //!     notes) from `content/` into `output_dir`.

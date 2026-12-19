@@ -13,7 +13,7 @@
 //!   stemmed in the doc's language (`lang:` front matter, else `site.lang`;
 //!   unknown languages are left unstemmed). No stopword list: inverse document
 //!   frequency already gives words found in nearly every doc almost no weight,
-//!   and on larger sites words in over half the docs are dropped ([`MAX_DF`]).
+//!   and on larger sites words in over half the docs are dropped (`MAX_DF`).
 //!   Weight `(1 + ln tf) · idf`.
 //! - **Taxonomies**: term slugs, weight `idf`. A tag and the same word in the
 //!   text are different features.

@@ -11,7 +11,7 @@
 //! plus one document per doc in the configured collection) is classified:
 //!
 //! - **ok** — present on the PDS and semantically identical to the locally
-//!   built record ([`compare`](crate::atproto::compare)).
+//!   built record ([`compare`]).
 //! - **CHANGED** — present, but its value differs from what the current local
 //!   content produces: unpublished local edits, or the record was rewritten by
 //!   another client. Either way `italic atproto publish` reconciles.

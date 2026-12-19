@@ -211,7 +211,7 @@ impl DocIndex {
     /// each of its outbound targets, record the doc as a linker of that target.
     /// Iteration order is unspecified, so each target's linker list is unordered
     /// here; per-query ordering (with an `id` tiebreak) is applied by
-    /// [`list_backlinks`]. Must run after markup populates `doc.links`.
+    /// [`list_backlinks`](Self::list_backlinks). Must run after markup populates `doc.links`.
     pub fn index_backlinks(&mut self) {
         let mut backlinks: HashMap<Id, Vec<Id>> = HashMap::new();
         for doc in self.docs.values() {
@@ -254,7 +254,7 @@ impl DocIndex {
     }
 
     /// Docs that link to `target`, ordered and filtered per `opts`. Reads the
-    /// cached inverted index ([`index_backlinks`]) — an O(1) lookup rather than
+    /// cached inverted index ([`index_backlinks`](Self::index_backlinks)) — an O(1) lookup rather than
     /// a scan over every doc — then applies `omit`, `order_by`/`sort`, and
     /// `limit` at query time, the way [`get_collection`](Self::get_collection)
     /// consumers layer runtime filtering over a cached listing. An unknown
