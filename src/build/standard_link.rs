@@ -13,7 +13,7 @@
 //! using `{{ page | metadata(site=site) }}` get verification for free;
 //! hand-rolled heads can still read `page.data.atproto_uri` directly.
 //!
-//! It runs inside [`crate::build::build_index`] before the index freezes, and is
+//! It runs inside [`crate::build::build_index`], and is
 //! a no-op unless `atproto.verification` (default on), the `ITALIC_ATPROTO_DID`
 //! env var, and `site.url` are all present. Because `italic atproto publish` derives
 //! record addresses through the same functions, a page's proof link and its

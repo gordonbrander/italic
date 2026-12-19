@@ -67,13 +67,11 @@ pub struct Output {
     pub id: Id,
 }
 
-/// Run the pipeline up to the freeze point: load config + site data, read
+/// Run the pipeline up to archives: load config + site data, read
 /// `content/`, define collections, fill defaults, render markup, index
-/// taxonomies and backlinks, and freeze the index into an `Arc`. This is the
-/// portion shared by `build` (which goes on to render and write output) and
-/// `atproto` (which reads the frozen index to sync records to a PDS, never
-/// writing HTML). Stops before archives/templates/write — see [`run`].
-pub fn build_index(include_drafts: bool) -> Result<(Config, SiteData, Arc<DocIndex>)> {
+/// taxonomies, backlinks and similarity. Shared by `build` and `atproto`, which
+/// reads the index without writing HTML.
+pub fn build_index(include_drafts: bool) -> Result<(Config, SiteData, DocIndex)> {
     let (config, site) = Config::load_with_theme(Path::new("config.yaml"))?;
     let mut site_data = SiteData::load(&config, site)?;
     // Site-level atproto identity (`site.atproto_did`, `site.atproto_publication_uri`)
@@ -88,8 +86,7 @@ pub fn build_index(include_drafts: bool) -> Result<(Config, SiteData, Arc<DocInd
     defaults::run(&config, &mut index)?;
     markup::run(&config, &site_data, &mut index)?;
     // Taxonomies run after markup (hashtags mutate terms); backlinks invert
-    // the markup-populated `doc.links`. The index is now complete — freeze it
-    // once and share it by `Arc`.
+    // the markup-populated `doc.links`.
     index.define_taxonomies(&config.taxonomies);
     index.index_backlinks();
     // Similarity vectors read rendered text, terms and links, so they come last.
@@ -101,28 +98,16 @@ pub fn build_index(include_drafts: bool) -> Result<(Config, SiteData, Arc<DocInd
     // Announcement-post URIs from `.italic/bsky.yaml`; a no-op on sites that
     // have never published a post.
     bsky_post::run(&mut index)?;
-    Ok((config, site_data, Arc::new(index)))
+    Ok((config, site_data, index))
 }
 
 pub fn run(include_drafts: bool) -> Result<()> {
     let (config, site_data, index) = build_index(include_drafts)?;
-    // Archives read the frozen index and emit view pages.
-    let archive_docs = archive::run(&config, &site_data, &index)?;
-    // Add them to the index (now sole owner again) and rebuild collections (an
-    // `archive:` query may name them) and canonicals. Taxonomies and backlinks
-    // are deliberately not rebuilt: built before archive pages joined, they
-    // hold `content:` docs only.
+    let mut index = with_archives(&config, &site_data, index)?;
+    // An `archive:` query may name archive pages, so rebuild collections.
+    // Taxonomies and backlinks stay `content:`-only.
     // ponytail: to index archive pages there, rebuild them here and give the
     // `taxonomy`/`backlinks` lookups a scheme filter like a query's `path`.
-    let mut index = Arc::try_unwrap(index)
-        .map_err(|_| anyhow::anyhow!("doc index still shared after the archive phase"))?;
-    for doc in archive_docs {
-        if index.doc(&doc.id).is_some() {
-            eprintln!("duplicate id '{}' from archives; skipping", doc.id);
-            continue;
-        }
-        index.insert(doc);
-    }
     index.define_collections(&config.collections);
     index.index_canonicals();
     let index = Arc::new(index);
@@ -140,4 +125,21 @@ pub fn run(include_drafts: bool) -> Result<()> {
     static_copy::run(&config)?;
     content_assets::run(&config, &index)?;
     Ok(())
+}
+
+/// Add archive pages to `index`. Archives render through a Tera env that must
+/// own the index (`'static`), so share it for the phase, then take it back.
+fn with_archives(config: &Config, site_data: &SiteData, index: DocIndex) -> Result<DocIndex> {
+    let index = Arc::new(index);
+    let docs = archive::run(config, site_data, &index)?;
+    // archive::run drops its Tera env before returning, so this is the only owner.
+    let mut index = Arc::into_inner(index).expect("archive env dropped");
+    for doc in docs {
+        if index.doc(&doc.id).is_some() {
+            eprintln!("duplicate id '{}' from archives; skipping", doc.id);
+            continue;
+        }
+        index.insert(doc);
+    }
+    Ok(index)
 }
