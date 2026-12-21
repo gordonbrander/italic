@@ -228,7 +228,7 @@ fn description<'a>(page: &'a Value, site: &'a Value) -> Option<&'a str> {
 }
 
 /// Tag display texts from `page.terms.tags` (value side of slug → text),
-/// deterministically ordered (the source `BTreeMap` is sorted by slug).
+/// in source order (frontmatter order, see `Doc.terms`).
 fn tags(page: &Value) -> Vec<&str> {
     page.get_from_path("terms.tags")
         .and_then(Value::as_map)

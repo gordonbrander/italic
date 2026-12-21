@@ -62,6 +62,7 @@ sha2 = "0.10"
 data-encoding = "2"
 unicode-segmentation = "1"
 rust-stemmers = "1"
+indexmap = { version = "2", features = ["serde"] }
 
 [dev-dependencies]
 insta = "1"

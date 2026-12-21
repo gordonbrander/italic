@@ -1347,6 +1347,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "indexmap",
  "insta",
  "notify-debouncer-mini",
  "rand",

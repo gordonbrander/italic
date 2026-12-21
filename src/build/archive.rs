@@ -654,8 +654,8 @@ mod tests {
     /// A doc tagged with a single `tags` term, for taxonomy-archive tests.
     fn tagged_doc(id: &str, term: &str) -> Doc {
         use std::collections::BTreeMap as Map;
-        let mut terms: Map<String, Map<String, String>> = Map::new();
-        let mut bucket = Map::new();
+        let mut terms: Map<String, indexmap::IndexMap<String, String>> = Map::new();
+        let mut bucket = indexmap::IndexMap::new();
         bucket.insert(term.to_string(), term.to_string());
         terms.insert("tags".to_string(), bucket);
         Doc {
