@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use serde_yaml_ng::{Mapping, Value};
+use indexmap::IndexMap;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,10 +35,10 @@ pub struct Doc {
     /// from each taxonomy's frontmatter field (e.g. `tags:`, `categories:`) and,
     /// for the built-in `tags` taxonomy when the `hashtags` config flag is set,
     /// from inline `#hashtag`s found in the body during the markup phase. The
-    /// inner `BTreeMap` keeps iteration deterministic (sorted by slug) and
-    /// collapses terms that slugify identically. Serializes to a nested object
+    /// inner `IndexMap` keeps source order (frontmatter order, then hashtags
+    /// in body order) and collapses terms that slugify identically. Serializes to a nested object
     /// for templates: `{% for slug, text in page.terms.tags %}`.
-    pub terms: BTreeMap<String, BTreeMap<String, String>>,
+    pub terms: BTreeMap<String, IndexMap<String, String>>,
     pub date: DateTime<Utc>,
     pub updated: DateTime<Utc>,
     /// Literal historical URLs this doc should also be reachable at. Each emits a
@@ -65,7 +66,7 @@ pub struct DocMeta {
     pub output_path: PathBuf,
     pub title: String,
     pub summary: String,
-    pub terms: BTreeMap<String, BTreeMap<String, String>>,
+    pub terms: BTreeMap<String, IndexMap<String, String>>,
     pub date: DateTime<Utc>,
     pub updated: DateTime<Utc>,
 }
@@ -280,8 +281,8 @@ fn uplift_redirect_from(data: &Mapping) -> Vec<String> {
 fn uplift_terms(
     data: &Mapping,
     taxonomies: &[String],
-) -> BTreeMap<String, BTreeMap<String, String>> {
-    let mut terms: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+) -> BTreeMap<String, IndexMap<String, String>> {
+    let mut terms: BTreeMap<String, IndexMap<String, String>> = BTreeMap::new();
     for name in taxonomies {
         let bucket = terms.entry(name.clone()).or_default();
         if let Some(Value::Sequence(seq)) = data.get(name.as_str()) {
@@ -299,7 +300,7 @@ fn uplift_terms(
 /// wins (so a frontmatter term's display text survives a later slug-colliding
 /// inline hashtag). No-op for text that slugifies to empty. Shared by
 /// `uplift_terms` and the markup-phase hashtag pass.
-pub(crate) fn insert_term(bucket: &mut BTreeMap<String, String>, text: &str) {
+pub(crate) fn insert_term(bucket: &mut IndexMap<String, String>, text: &str) {
     let slug = slug::slugify(text);
     if slug.is_empty() {
         return;
@@ -428,6 +429,21 @@ mod tests {
         assert_eq!(tags.len(), 2);
         assert_eq!(tags["rust"], "rust");
         assert_eq!(tags["ssg"], "ssg");
+    }
+
+    #[test]
+    fn uplift_frontmatter_tags_keep_source_order() {
+        let data = map_from(&[(
+            "tags",
+            Value::Sequence(vec![
+                Value::String("zebra".into()),
+                Value::String("apple".into()),
+                Value::String("Mango".into()),
+            ]),
+        )]);
+        let d = uplifted("p.md", "", data, &tax());
+        let slugs: Vec<&str> = d.terms["tags"].keys().map(String::as_str).collect();
+        assert_eq!(slugs, ["zebra", "apple", "mango"]);
     }
 
     #[test]

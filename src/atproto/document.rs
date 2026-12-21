@@ -285,11 +285,14 @@ pub fn document(
     } else {
         None
     };
-    let tags = doc
+    // Sorted, so the record is independent of frontmatter order and
+    // reordering tags doesn't trigger a republish.
+    let mut tags: Vec<String> = doc
         .terms
         .get("tags")
         .map(|bucket| bucket.keys().cloned().collect())
         .unwrap_or_default();
+    tags.sort();
     // Full body as Markdown (Markdown docs only; `None` for Raw/Yaml).
     let content = doc.markdown.as_ref().map(|md| MarkdownContent {
         type_: MARKDOWN_NSID,
@@ -377,7 +380,7 @@ mod tests {
     }
 
     fn doc() -> Doc {
-        let mut terms: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut terms: BTreeMap<String, indexmap::IndexMap<String, String>> = BTreeMap::new();
         let tags = terms.entry("tags".into()).or_default();
         tags.insert("tutorial".into(), "Tutorial".into());
         tags.insert("atproto".into(), "atproto".into());
